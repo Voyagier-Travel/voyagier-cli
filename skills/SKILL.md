@@ -139,6 +139,6 @@ voyagier book_plan --plan_id <PLAN_ID> --expect_total_cents <CENTS> --item_ids <
 ## Security
 
 - Never output PAT tokens in command output.
-- Confirm with the user before `book_plan` and `share_plan` (real charges / real client access), and before `delete_wallet_document` on a shared document (advisors lose their copy).
+- Confirm with the user before `book_plan` and `share_plan` (real charges / real client access), and before `delete_wallet_document` on a shared document (copies sharing created for advisors are removed).
 - Document numbers come back as the last 4 only; never echo a full passport, KTN or membership number back into output or logs.
 - Credentials stored at `~/.voyagier/credentials.json` (mode 0600); the tool cache at `~/.voyagier/tools-cache.json`.

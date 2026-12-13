@@ -116,11 +116,8 @@ export async function fetchIdentity(client: McpClient): Promise<Identity> {
 }
 
 /**
- * The one-line pointer that replaces the old local traveller profile: the
- * web profile, plus whichever traveller tools the live tool list publishes.
- */
-/**
- * Where traveller details live. "Save it to my profile" means the Travel
+ * Where traveller details live, naming only the tools the live tool list
+ * publishes. "Save it to my profile" means the Travel
  * Wallet, never a plan's traveller (VOY-2798: an agent wrote a user's own
  * Secure Flight details to a plan traveller because this pointed there).
  */
