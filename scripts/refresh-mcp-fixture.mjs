@@ -14,7 +14,10 @@
  *                   the token in VOYAGIER_TOKEN.
  *
  * Both paths go through the same validation and write step, so the fixture
- * has one shape regardless of where the list came from.
+ * has one shape regardless of where the list came from: each tool is run
+ * through the MCP SDK's `tools/list` result schema — the parse every MCP
+ * host applies on receipt — so key order and shape match what the proxy's
+ * client actually hands a host, byte for byte, whichever source produced it.
  *
  * The fixture is a documentation aid, not a contract: the CLI builds its
  * command surface from the live `tools/list` at runtime and the stdio proxy
@@ -36,6 +39,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { ListToolsResultSchema } from "@modelcontextprotocol/sdk/types.js";
 
 const ENDPOINT = "https://mcp.voyagier.com/api/mcp";
 const FIXTURE = path.join(
@@ -101,8 +105,18 @@ function writeFixture(tools, source) {
   const dupes = names.filter((n, i) => names.indexOf(n) !== i);
   if (dupes.length) fail(`${source}: duplicate tool names: ${[...new Set(dupes)].join(", ")}`);
 
-  writeFileSync(FIXTURE, `${JSON.stringify(tools, null, 2)}\n`, "utf-8");
-  console.log(`Wrote ${tools.length} tools to ${path.relative(process.cwd(), FIXTURE)} (source: ${source})`);
+  // Normalise through the SDK's result schema: an MCP host receives the list
+  // after this parse, which fixes key order (type, properties, required, then
+  // the rest) and rejects a descriptor the protocol would not accept. A
+  // registry export and a live response then write an identical fixture.
+  const parsed = ListToolsResultSchema.safeParse({ tools });
+  if (!parsed.success) {
+    fail(`${source}: the tools array is not a valid MCP tools/list result: ${parsed.error.message}`);
+  }
+  const normalized = parsed.data.tools;
+
+  writeFileSync(FIXTURE, `${JSON.stringify(normalized, null, 2)}\n`, "utf-8");
+  console.log(`Wrote ${normalized.length} tools to ${path.relative(process.cwd(), FIXTURE)} (source: ${source})`);
   console.log("Next: review the diff, then run `npm test` — the docs and generated-surface specs read this snapshot.");
 }
 
