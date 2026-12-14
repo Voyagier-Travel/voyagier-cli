@@ -118,7 +118,9 @@ The server lists tools by how the client signs in:
 - **Personal Access Token** (the CLI, `voyagier mcp install`, scripts and agents): every tool your account can use.
 - **Browser sign-in (OAuth)** (the claude.ai and ChatGPT connectors, a remote connector added in app settings, or any client that opens a browser to sign in): the trip-planning set. That is search, plan, decide, quote and book, plus your own Travel Wallet and trips. Advisor accounts also get their client and sharing tools. Trip guides, booking imports and back-office tools are not listed.
 
-The smaller set keeps the tool list short enough for chat apps. Your account can do the same things either way; only the list changes. To get every tool in a client that would otherwise sign in through a browser, connect it with a token instead (`voyagier mcp install <client>`).
+The smaller set keeps the tool list short enough for chat apps. Your account can do the same things either way; only the list changes.
+
+To get every tool, connect with a token. `voyagier mcp install` does this for the clients it supports: `claude-code`, `cursor` and `claude-desktop` (Claude Desktop through the local proxy, not a remote connector). Any other client that lets you set an `Authorization: Bearer <token>` header on a remote MCP server can use the token too. The claude.ai and ChatGPT connectors sign in through a browser only, so they always get the trip-planning set.
 
 ## Stdio MCP proxy
 
