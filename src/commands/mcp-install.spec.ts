@@ -1063,6 +1063,49 @@ describe("codex", () => {
     expect(body).toContain('url = "https://mcp.voyagier.com/api/mcp"');
   });
 
+  it("recognizes a header whose first component is quoted", () => {
+    const { body, replaced } = mod.mergeTomlServerEntry(
+      '["mcp_servers"."voyagier"]\nurl = "https://old"\n\n[\'mcp_servers\'.voyagier.env]\nX = "1"\n',
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(replaced).toBe(true);
+    expect(body).not.toContain("https://old");
+    expect(body).not.toContain('X = "1"');
+    expect(body).toBe(mod.renderTomlSection(mod.buildServerEntry("codex", "T")));
+  });
+
+  it("keeps a comment that introduces the next section, and comments after the last table", () => {
+    const { body } = mod.mergeTomlServerEntry(
+      "[mcp_servers.voyagier]\n" +
+        "# ours: goes\n" +
+        'url = "https://old"\n' +
+        "\n" +
+        "# Context7 — keep me\n" +
+        "# second line\n" +
+        "[mcp_servers.context7]\n" +
+        'command = "npx"\n' +
+        "\n" +
+        "[mcp_servers.voyagier.tools.search]\n" +
+        'approval_mode = "approve"\n' +
+        "\n" +
+        "# trailing note at the end of the file\n",
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(body).toBe(
+      mod.renderTomlSection(mod.buildServerEntry("codex", "T")) +
+        "\n" +
+        "# Context7 — keep me\n" +
+        "# second line\n" +
+        "[mcp_servers.context7]\n" +
+        'command = "npx"\n' +
+        "\n" +
+        "# trailing note at the end of the file\n",
+    );
+    expect(body).not.toContain("# ours: goes");
+  });
+
   it("does not mistake [mcp_servers.voyagier2] for our table", () => {
     const other = "[mcp_servers.voyagier2]\n" + 'url = "https://two"\n';
     const { body, replaced } = mod.mergeTomlServerEntry(other, mod.buildServerEntry("codex", "T"), "/p");

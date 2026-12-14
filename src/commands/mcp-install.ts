@@ -472,14 +472,22 @@ export function renderTomlSection(entry: ServerEntry): string {
   return lines.join("\n") + "\n";
 }
 
+/** A TOML key as it may appear in a header: bare, double-quoted or single-quoted. */
+function headerKey(name: string): string {
+  return `(?:${name}|"${name}"|'${name}')`;
+}
+
 /**
  * Lines that open our table or one of its sub-tables:
- * `[mcp_servers.voyagier]`, `[mcp_servers."voyagier".env]`, with any
- * whitespace TOML permits and an optional trailing comment.
+ * `[mcp_servers.voyagier]`, `["mcp_servers"."voyagier".env]`, with any
+ * whitespace and quoting TOML permits and an optional trailing comment.
  */
 const VOYAGIER_TABLE_HEADER = new RegExp(
-  `^\\s*\\[\\s*mcp_servers\\s*\\.\\s*(?:${SERVER_KEY}|"${SERVER_KEY}"|'${SERVER_KEY}')\\s*(?:\\.[^\\]]*)?\\]\\s*(?:#.*)?$`,
+  `^\\s*\\[\\s*${headerKey("mcp_servers")}\\s*\\.\\s*${headerKey(SERVER_KEY)}\\s*(?:\\.[^\\]]*)?\\]\\s*(?:#.*)?$`,
 );
+
+/** A blank line or a standalone comment — carries no value, may belong to whatever follows. */
+const BLANK_OR_COMMENT = /^\s*(?:#.*)?$/;
 
 /** Any table or array-of-tables header line — where a section ends. */
 const ANY_TABLE_HEADER = /^\s*\[/;
@@ -566,20 +574,46 @@ export function mergeTomlServerEntry(
   }
   const replaced = isPlainObject(servers) && Object.prototype.hasOwnProperty.call(servers, SERVER_KEY);
 
-  // Cut out every line that belongs to our table(s).
+  // Cut out every line that belongs to our table(s). Blank and comment lines
+  // between our last key and the next header (or the end of the file) are
+  // kept: a comment there describes what follows, not us. The parse guard
+  // below cannot see comments, so this is the one place they are protected.
   const lines = text.split("\n");
   const kept: string[] = [];
   let insertAt = -1;
   let inOurs = false;
+  let trailing: string[] = [];
+  // Put the blank/comment lines that followed a removed block back, without
+  // doubling the blank line the block's own spacing already left behind.
+  const flush = (): void => {
+    while (trailing[0]?.trim() === "" && (kept.length === 0 || kept[kept.length - 1]!.trim() === "")) {
+      trailing.shift();
+    }
+    kept.push(...trailing);
+    trailing = [];
+  };
   for (const line of lines) {
     if (VOYAGIER_TABLE_HEADER.test(line)) {
       inOurs = true;
+      trailing = [];
       if (insertAt === -1) insertAt = kept.length;
       continue;
     }
-    if (inOurs && ANY_TABLE_HEADER.test(line)) inOurs = false;
-    if (!inOurs) kept.push(line);
+    if (!inOurs) {
+      kept.push(line);
+      continue;
+    }
+    if (ANY_TABLE_HEADER.test(line)) {
+      inOurs = false;
+      flush();
+      kept.push(line);
+    } else if (BLANK_OR_COMMENT.test(line)) {
+      trailing.push(line);
+    } else {
+      trailing = []; // a key of ours: the comments above it were ours too
+    }
   }
+  if (inOurs) flush();
 
   if (replaced && insertAt === -1) {
     // Defined as an inline table or dotted keys under [mcp_servers]; we
