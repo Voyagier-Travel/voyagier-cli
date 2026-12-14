@@ -14,7 +14,7 @@ Plan, price and book real trips from your terminal. Everything syncs to [voyagie
 npm install -g voyagier             # or the canonical package: @voyagier/cli
 voyagier auth login                 # browser flow; keeps the token out of shell history
 voyagier doctor                     # credentials, MCP connection, tool count, version
-voyagier mcp install claude-code    # point an MCP client at the hosted server (also: cursor, claude-desktop, vscode, windsurf, gemini)
+voyagier mcp install claude-code    # point an MCP client at the hosted server (also: cursor, claude-desktop, vscode, windsurf, gemini, codex)
 voyagier update                     # later: bring a global install to the latest release
 ```
 
@@ -79,7 +79,7 @@ voyagier get_tool_details --name set_hotel_dates --json
 | `voyagier doctor` | Self-check: credentials, MCP server connection + tool list, identity, version |
 | `voyagier update` | Update a global npm install to the latest release (alias `upgrade`; `--check` reports without installing, `--json` for scripts) |
 | `voyagier auth` | Manage the Personal Access Token (`login`, `set-token`, `status`, `logout`). `status` reads your identity, roles and home base from the server's `whoami` tool; traveller details (passport, frequent-flyer, hotel loyalty) are managed on your web profile or with the `update_traveller` / `add_traveller_document` tools (`auth setup` prints the pointer) |
-| `voyagier mcp install <client>` | Point an MCP client (Claude Code, Cursor, Claude Desktop, VS Code, Windsurf, Gemini CLI) at the Voyagier MCP server |
+| `voyagier mcp install <client>` | Point an MCP client (Claude Code, Cursor, Claude Desktop, VS Code, Windsurf, Gemini CLI, Codex) at the Voyagier MCP server |
 | `voyagier mcp` | Run a stdio MCP server that proxies the hosted Voyagier MCP server |
 | `voyagier agent-docs` | Print the server's agent guidance, then the CLI usage notes (AGENT.md) |
 | `voyagier telemetry` | Anonymous usage telemetry (`status`, `on`, `off`) |
@@ -108,13 +108,14 @@ voyagier mcp install claude-desktop   # writes claude_desktop_config.json
 voyagier mcp install vscode           # writes ~/.copilot/mcp-config.json (--project writes ./.mcp.json)
 voyagier mcp install windsurf         # writes ~/.config/devin/mcp_config.json (--project writes ./.devin/mcp_config.json)
 voyagier mcp install gemini           # writes ./.gemini/settings.json (--global writes ~/.gemini/settings.json)
+voyagier mcp install codex            # writes ~/.codex/config.toml (--project writes ./.codex/config.toml)
 ```
 
 It uses your saved token (`voyagier login`), merges a `voyagier` entry into the client's existing config, and leaves every other server in that file untouched. Pass `--dry-run` to see the resolved path and the exact entry before anything is written, or `--token <pat>` to install a specific token. The token is masked in all output and is only ever written into the config file. Restart the client afterwards to pick up the change.
 
 Claude Desktop's config format describes stdio servers only, so that client is pointed at the CLI's local server (`voyagier mcp`) instead. Voyagier can also be added through the remote connectors section of the app settings, which uses the hosted endpoint directly.
 
-VS Code reads MCP servers through the Copilot harness, so `vscode` writes the Copilot-native files (`~/.copilot/mcp-config.json`, shared with Copilot CLI, or the workspace-root `.mcp.json` that Claude Code also reads); the older `.vscode/mcp.json` format is deprecated and is not written. Windsurf keeps Cascade's servers in the Devin config directory (`%APPDATA%\devin\mcp_config.json` on Windows); older builds read `~/.codeium/windsurf/mcp_config.json`, and "Open MCP config file" in Cascade's MCP menu shows which file your build uses.
+VS Code reads MCP servers through the Copilot harness, so `vscode` writes the Copilot-native files (`~/.copilot/mcp-config.json`, shared with Copilot CLI, or the workspace-root `.mcp.json` that Claude Code also reads); the older `.vscode/mcp.json` format is deprecated and is not written. Windsurf keeps Cascade's servers in the Devin config directory (`%APPDATA%\devin\mcp_config.json` on Windows); older builds read `~/.codeium/windsurf/mcp_config.json`, and "Open MCP config file" in Cascade's MCP menu shows which file your build uses. Codex keeps its config in TOML: `codex` splices one `[mcp_servers.voyagier]` table (`url` plus an `http_headers` Authorization entry) into `config.toml` and leaves the rest of the file, comments included, byte for byte; the file is shared by Codex CLI, the ChatGPT desktop app and the IDE extension. Codex reads a project's `.codex/config.toml` only for trusted projects. To keep the token out of the file, swap `http_headers` for `bearer_token_env_var = "VOYAGIER_TOKEN"` and export the variable.
 
 ### Which tools a client gets
 
@@ -125,7 +126,7 @@ The server lists tools by how the client signs in:
 
 The smaller set keeps the tool list short enough for chat apps. Your account can do the same things either way; only the list changes.
 
-To get every tool, connect with a token. `voyagier mcp install` does this for the clients it supports: `claude-code`, `cursor`, `claude-desktop` (through the local proxy, not a remote connector), `vscode`, `windsurf` and `gemini`. Any other client that lets you set an `Authorization: Bearer <token>` header on a remote MCP server can use the token too. The claude.ai and ChatGPT connectors sign in through a browser only, so they always get the trip-planning set.
+To get every tool, connect with a token. `voyagier mcp install` does this for the clients it supports: `claude-code`, `cursor`, `claude-desktop` (through the local proxy, not a remote connector), `vscode`, `windsurf`, `gemini` and `codex`. Any other client that lets you set an `Authorization: Bearer <token>` header on a remote MCP server can use the token too. The claude.ai and ChatGPT connectors sign in through a browser only, so they always get the trip-planning set.
 
 ## Stdio MCP proxy
 
