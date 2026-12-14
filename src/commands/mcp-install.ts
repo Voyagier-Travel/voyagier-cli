@@ -28,7 +28,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { dirname, isAbsolute, join } from "path";
+import { dirname, join, posix, win32 } from "path";
 import { getToken } from "../config.js";
 import { CliError, CliErrorCode, authFailedMessage } from "../errors.js";
 import { jsonOutput } from "../output.js";
@@ -66,7 +66,7 @@ export interface InstallEnv {
   home: string;
   cwd: string;
   platform: string;
-  /** `%APPDATA%` on Windows; ignored elsewhere. */
+  /** `%APPDATA%` on Windows; ignored elsewhere, and when relative. */
   appData?: string;
   /** `$XDG_CONFIG_HOME` on macOS/Linux (Windsurf honors it); ignored elsewhere, and when relative. */
   xdgConfigHome?: string;
@@ -86,42 +86,36 @@ export function currentInstallEnv(): InstallEnv {
 }
 
 /**
- * An environment-supplied directory, or undefined when it is unset or blank.
- * `APPDATA=` must fall back like an unset variable does; joining a blank
- * value would resolve a user-level file relative to the current directory
- * and write the token there.
- */
-function envDir(value: string | undefined): string | undefined {
-  return value !== undefined && value.trim() !== "" ? value : undefined;
-}
-
-/**
- * Like envDir, but a relative path is ignored too. The XDG spec requires
+ * An environment-supplied directory override (`APPDATA`, `XDG_CONFIG_HOME`,
+ * `COPILOT_HOME`), or undefined when it is unset, blank or relative — all of
+ * which fall back to the home-directory default. The XDG spec requires
  * `XDG_CONFIG_HOME` to be absolute and says to treat a relative value as
- * invalid; we apply the same rule to `COPILOT_HOME`, because a global install
+ * invalid; the same rule applies to the others because a --global install
  * must never land inside the current project without the project-scope
- * warning.
+ * warning. Absoluteness is judged by the target platform's rules, so a
+ * Windows path is checked as a Windows path even in a spec on Linux.
  */
-function absoluteEnvDir(value: string | undefined): string | undefined {
-  const dir = envDir(value);
-  return dir !== undefined && isAbsolute(dir) ? dir : undefined;
+function envDir(value: string | undefined, platform: string): string | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const isAbsolute = platform === "win32" ? win32.isAbsolute : posix.isAbsolute;
+  return isAbsolute(value) ? value : undefined;
 }
 
 export type ServerEntry = Record<string, unknown>;
 
 /** The `%APPDATA%` directory on Windows, with the roaming default as fallback. */
 function windowsAppData(env: InstallEnv): string {
-  return envDir(env.appData) ?? join(env.home, "AppData", "Roaming");
+  return envDir(env.appData, env.platform) ?? join(env.home, "AppData", "Roaming");
 }
 
 /** `$XDG_CONFIG_HOME`, or the `~/.config` default. */
 function xdgConfigHome(env: InstallEnv): string {
-  return absoluteEnvDir(env.xdgConfigHome) ?? join(env.home, ".config");
+  return envDir(env.xdgConfigHome, env.platform) ?? join(env.home, ".config");
 }
 
 /** `$COPILOT_HOME`, or the `~/.copilot` default. */
 function copilotHome(env: InstallEnv): string {
-  return absoluteEnvDir(env.copilotHome) ?? join(env.home, ".copilot");
+  return envDir(env.copilotHome, env.platform) ?? join(env.home, ".copilot");
 }
 
 /** The remote-endpoint entry shared by every client that speaks streamable HTTP. */

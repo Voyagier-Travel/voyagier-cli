@@ -866,6 +866,20 @@ describe("mcp install — blank environment overrides", () => {
     );
   });
 
+  it("ignores a relative APPDATA on Windows, judged by Windows path rules", () => {
+    const win = { ...base, platform: "win32" };
+    expect(mod.resolveConfigPath("windsurf", "global", { ...win, appData: "AppData\\Roaming" })).toBe(
+      "/h/AppData/Roaming/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("claude-desktop", "global", { ...win, appData: "Roaming" })).toBe(
+      "/h/AppData/Roaming/Claude/claude_desktop_config.json",
+    );
+    // A drive-letter path is absolute on Windows even though it is not on POSIX.
+    expect(mod.resolveConfigPath("vscode", "global", { ...win, copilotHome: "C:\\cp" })).toBe(
+      join("C:\\cp", "mcp-config.json"),
+    );
+  });
+
   it("writes the global windsurf file under the home directory when XDG_CONFIG_HOME is relative", async () => {
     env = { ...env, xdgConfigHome: "config" };
     await run("windsurf");
