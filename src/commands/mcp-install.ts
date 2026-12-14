@@ -596,6 +596,10 @@ export function mergeTomlServerEntry(
   // between our last key and the next header (or the end of the file) are
   // kept: a comment there describes what follows, not us. The parse guard
   // below cannot see comments, so this is the one place they are protected.
+  // A file saved with Windows line endings keeps them: lines are split on
+  // "\n" and keep their "\r", the patterns are tested without it, and the new
+  // section is written with the file's own line ending.
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text.split("\n");
   const kept: string[] = [];
   let insertAt = -1;
@@ -611,7 +615,8 @@ export function mergeTomlServerEntry(
     trailing = [];
   };
   for (const line of lines) {
-    if (isVoyagierTableHeader(line)) {
+    const bare = line.endsWith("\r") ? line.slice(0, -1) : line;
+    if (isVoyagierTableHeader(bare)) {
       inOurs = true;
       trailing = [];
       if (insertAt === -1) insertAt = kept.length;
@@ -621,11 +626,11 @@ export function mergeTomlServerEntry(
       kept.push(line);
       continue;
     }
-    if (ANY_TABLE_HEADER.test(line)) {
+    if (ANY_TABLE_HEADER.test(bare)) {
       inOurs = false;
       flush();
       kept.push(line);
-    } else if (BLANK_OR_COMMENT.test(line)) {
+    } else if (BLANK_OR_COMMENT.test(bare)) {
       trailing.push(line);
     } else {
       trailing = []; // a key of ours: the comments above it were ours too
@@ -641,7 +646,7 @@ export function mergeTomlServerEntry(
     );
   }
 
-  const section = renderTomlSection(entry);
+  const section = renderTomlSection(entry).replace(/\n/g, eol);
   let body: string;
   if (insertAt !== -1) {
     // Drop the blank lines the removed table left behind, then put the new
@@ -649,16 +654,16 @@ export function mergeTomlServerEntry(
     while (insertAt < kept.length && kept[insertAt]!.trim() === "") kept.splice(insertAt, 1);
     const head = kept.slice(0, insertAt).join("\n");
     const tail = kept.slice(insertAt).join("\n");
-    body = head + (head === "" ? "" : "\n") + section + (tail.trim() === "" ? "" : "\n" + tail);
+    body = head + (head === "" ? "" : "\n") + section + (tail.trim() === "" ? "" : eol + tail);
   } else {
     // Append after the original bytes as they are — trailing spaces and
     // blank lines at the end of the file included — adding only the
     // separator needed to leave one blank line before the new table.
     const separator =
-      text === "" || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
+      text === "" || text.endsWith(eol + eol) ? "" : text.endsWith(eol) ? eol : eol + eol;
     body = text + separator + section;
   }
-  if (!body.endsWith("\n")) body += "\n";
+  if (!body.endsWith("\n")) body += eol;
 
   // Guard: the result is the input plus our entry, and nothing else moved.
   let after: Record<string, unknown>;

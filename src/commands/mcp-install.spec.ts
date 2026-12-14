@@ -1109,6 +1109,34 @@ describe("codex", () => {
     expect(body).not.toContain("# ours: goes");
   });
 
+  it("keeps Windows line endings and the comments around our table in a CRLF file", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const crlfSection = mod.renderTomlSection(entry).replace(/\n/g, "\r\n");
+    const { body } = mod.mergeTomlServerEntry(
+      'model = "o3"\r\n' +
+        "\r\n" +
+        "[mcp_servers.voyagier]\r\n" +
+        'url = "https://old"\r\n' +
+        "\r\n" +
+        "# Context7 — keep me\r\n" +
+        "[mcp_servers.context7]\r\n" +
+        'command = "npx"\r\n',
+      entry,
+      "/p",
+    );
+    expect(body).toBe(
+      'model = "o3"\r\n' +
+        "\r\n" +
+        crlfSection +
+        "\r\n" +
+        "# Context7 — keep me\r\n" +
+        "[mcp_servers.context7]\r\n" +
+        'command = "npx"\r\n',
+    );
+    // Appending to a CRLF file uses CRLF too.
+    expect(mod.mergeTomlServerEntry("# keep me\r\n", entry, "/p").body).toBe("# keep me\r\n\r\n" + crlfSection);
+  });
+
   it("recognizes a header whose key is written with a TOML escape", () => {
     const { body, replaced } = mod.mergeTomlServerEntry(
       '[mcp_servers."voya\\u0067ier"]\nurl = "https://old"\n',
