@@ -30,7 +30,14 @@ jest.unstable_mockModule("../output.js", () => ({
 
 // ── Dynamic imports ────────────────────────────────────────────────────────
 
-type ClientId = "claude-code" | "cursor" | "claude-desktop" | "vscode" | "windsurf" | "gemini";
+type ClientId =
+  | "claude-code"
+  | "cursor"
+  | "claude-desktop"
+  | "vscode"
+  | "windsurf"
+  | "gemini"
+  | "codex";
 type Scope = "project" | "global";
 interface InstallEnv {
   home: string;
@@ -39,6 +46,7 @@ interface InstallEnv {
   appData?: string;
   xdgConfigHome?: string;
   copilotHome?: string;
+  codexHome?: string;
 }
 
 let mod: typeof import("./mcp-install.js");
@@ -908,8 +916,406 @@ describe("mcp install — blank environment overrides", () => {
 describe("mcp install — client list", () => {
   it("names every client in the unknown-client error", async () => {
     const err = await runExpectingError("emacs");
-    for (const id of ["claude-code", "cursor", "claude-desktop", "vscode", "windsurf", "gemini"]) {
+    for (const id of ["claude-code", "cursor", "claude-desktop", "vscode", "windsurf", "gemini", "codex"]) {
       expect(err.message).toContain(id);
     }
+  });
+});
+
+// ── Codex (TOML) ───────────────────────────────────────────────────────────
+//
+// config.toml is the user's main Codex config, usually hand-written with
+// comments. The contract: our [mcp_servers.voyagier] table is the only thing
+// that changes; every other byte survives.
+
+describe("codex", () => {
+  const base: InstallEnv = { home: "/h", cwd: "/w", platform: "linux" };
+  const ENTRY_TOML =
+    "[mcp_servers.voyagier]\n" +
+    'url = "https://mcp.voyagier.com/api/mcp"\n' +
+    'http_headers = { Authorization = "Bearer ' +
+    TOKEN +
+    '" }\n';
+
+  function codexPath(): string {
+    return join(env.home, ".codex", "config.toml");
+  }
+  function seed(content: string): string {
+    mkdirSync(join(env.home, ".codex"), { recursive: true });
+    writeFileSync(codexPath(), content);
+    return codexPath();
+  }
+
+  it("resolves ~/.codex/config.toml by default, honoring $CODEX_HOME, and .codex/config.toml for --project", () => {
+    expect(mod.defaultScope("codex")).toBe<Scope>("global");
+    expect(mod.configFormat("codex")).toBe("toml");
+    expect(mod.configFormat("cursor")).toBe("json");
+    expect(mod.resolveConfigPath("codex", "global", base)).toBe("/h/.codex/config.toml");
+    expect(mod.resolveConfigPath("codex", "global", { ...base, codexHome: "/cx" })).toBe(
+      "/cx/config.toml",
+    );
+    expect(mod.resolveConfigPath("codex", "project", base)).toBe("/w/.codex/config.toml");
+    // A blank or relative CODEX_HOME behaves like unset — never a path relative to the cwd.
+    expect(mod.resolveConfigPath("codex", "global", { ...base, codexHome: "" })).toBe(
+      "/h/.codex/config.toml",
+    );
+    expect(mod.resolveConfigPath("codex", "global", { ...base, codexHome: "codex" })).toBe(
+      "/h/.codex/config.toml",
+    );
+  });
+
+  it("builds a url + http_headers entry", () => {
+    expect(mod.buildServerEntry("codex", "T")).toEqual({
+      url: "https://mcp.voyagier.com/api/mcp",
+      http_headers: { Authorization: "Bearer T" },
+    });
+  });
+
+  it("renders the entry as a [mcp_servers.voyagier] table with an inline header map", () => {
+    expect(mod.renderTomlSection(mod.buildServerEntry("codex", TOKEN))).toBe(ENTRY_TOML);
+  });
+
+  it("escapes quotes and backslashes in TOML strings so the file still parses", () => {
+    const tricky = 'a"b\\c';
+    const { body, config } = mod.mergeTomlServerEntry(null, mod.buildServerEntry("codex", tricky), "/p");
+    expect(body).toContain('Authorization = "Bearer a\\"b\\\\c"');
+    expect((config.mcp_servers as any).voyagier.http_headers.Authorization).toBe(`Bearer ${tricky}`);
+  });
+
+  it("creates ~/.codex/config.toml from scratch", async () => {
+    await run("codex");
+    expect(readFileSync(codexPath(), "utf-8")).toBe(ENTRY_TOML);
+    expect(stdout.join("\n")).toMatch(/Restart Codex/);
+    expect(stdout.join("\n")).toMatch(/bearer_token_env_var/);
+  });
+
+  it("creates ./.codex/config.toml for --project and warns about the token", async () => {
+    await run("codex", "--project");
+    expect(readFileSync(join(env.cwd, ".codex", "config.toml"), "utf-8")).toBe(ENTRY_TOML);
+    expect(stdout.join("\n")).toMatch(/out of version control/i);
+    expect(stdout.join("\n")).toMatch(/trusted/);
+  });
+
+  it("appends to an existing config and keeps every other byte, comments included", async () => {
+    const existing =
+      "# Codex settings\n" +
+      'model = "gpt-5"   # pinned\n' +
+      "approval_policy = \"on-request\"\n" +
+      "\n" +
+      "[mcp_servers.context7]\n" +
+      'command = "npx"\n' +
+      'args = ["-y", "@upstash/context7-mcp"]\n' +
+      "\n" +
+      "[mcp_servers.context7.env]\n" +
+      'MY_ENV_VAR = "MY_ENV_VALUE"   # keep me\n';
+    const path = seed(existing);
+
+    await run("codex");
+
+    const raw = readFileSync(path, "utf-8");
+    expect(raw.startsWith(existing.trimEnd() + "\n\n")).toBe(true);
+    expect(raw).toBe(existing.trimEnd() + "\n\n" + ENTRY_TOML);
+    expect(stdout.join("\n")).toContain("Added");
+  });
+
+  it("replaces an existing [mcp_servers.voyagier] table in place, sub-tables included", async () => {
+    const path = seed(
+      "model = \"gpt-5\"\n" +
+        "\n" +
+        "[mcp_servers.voyagier]\n" +
+        'url = "https://old"\n' +
+        'bearer_token_env_var = "OLD"\n' +
+        "\n" +
+        "[mcp_servers.voyagier.tools.search]   # stale\n" +
+        'approval_mode = "approve"\n' +
+        "\n" +
+        "[mcp_servers.other]\n" +
+        'url = "https://other"\n' +
+        "\n" +
+        "[projects.\"/w\"]\n" +
+        'trust_level = "trusted"\n',
+    );
+
+    await run("codex");
+
+    const raw = readFileSync(path, "utf-8");
+    expect(raw).toBe(
+      "model = \"gpt-5\"\n" +
+        "\n" +
+        ENTRY_TOML +
+        "\n" +
+        "[mcp_servers.other]\n" +
+        'url = "https://other"\n' +
+        "\n" +
+        "[projects.\"/w\"]\n" +
+        'trust_level = "trusted"\n',
+    );
+    expect(raw).not.toContain("OLD");
+    expect(raw).not.toContain("approval_mode");
+    expect(stdout.join("\n")).toContain("Updated");
+  });
+
+  it("matches the header with TOML's permitted whitespace and quoting", () => {
+    const { body, replaced } = mod.mergeTomlServerEntry(
+      '[ mcp_servers . "voyagier" ]  # old\nurl = "https://old"\n',
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(replaced).toBe(true);
+    expect(body).not.toContain("https://old");
+    expect(body).toContain('url = "https://mcp.voyagier.com/api/mcp"');
+  });
+
+  it("recognizes a header whose first component is quoted", () => {
+    const { body, replaced } = mod.mergeTomlServerEntry(
+      '["mcp_servers"."voyagier"]\nurl = "https://old"\n\n[\'mcp_servers\'.voyagier.env]\nX = "1"\n',
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(replaced).toBe(true);
+    expect(body).not.toContain("https://old");
+    expect(body).not.toContain('X = "1"');
+    expect(body).toBe(mod.renderTomlSection(mod.buildServerEntry("codex", "T")));
+  });
+
+  it("keeps a comment that introduces the next section, and comments after the last table", () => {
+    const { body } = mod.mergeTomlServerEntry(
+      "[mcp_servers.voyagier]\n" +
+        "# ours: goes\n" +
+        'url = "https://old"\n' +
+        "\n" +
+        "# Context7 — keep me\n" +
+        "# second line\n" +
+        "[mcp_servers.context7]\n" +
+        'command = "npx"\n' +
+        "\n" +
+        "[mcp_servers.voyagier.tools.search]\n" +
+        'approval_mode = "approve"\n' +
+        "\n" +
+        "# trailing note at the end of the file\n",
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(body).toBe(
+      mod.renderTomlSection(mod.buildServerEntry("codex", "T")) +
+        "\n" +
+        "# Context7 — keep me\n" +
+        "# second line\n" +
+        "[mcp_servers.context7]\n" +
+        'command = "npx"\n' +
+        "\n" +
+        "# trailing note at the end of the file\n",
+    );
+    expect(body).not.toContain("# ours: goes");
+  });
+
+  it("keeps Windows line endings and the comments around our table in a CRLF file", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const crlfSection = mod.renderTomlSection(entry).replace(/\n/g, "\r\n");
+    const { body } = mod.mergeTomlServerEntry(
+      'model = "o3"\r\n' +
+        "\r\n" +
+        "[mcp_servers.voyagier]\r\n" +
+        'url = "https://old"\r\n' +
+        "\r\n" +
+        "# Context7 — keep me\r\n" +
+        "[mcp_servers.context7]\r\n" +
+        'command = "npx"\r\n',
+      entry,
+      "/p",
+    );
+    expect(body).toBe(
+      'model = "o3"\r\n' +
+        "\r\n" +
+        crlfSection +
+        "\r\n" +
+        "# Context7 — keep me\r\n" +
+        "[mcp_servers.context7]\r\n" +
+        'command = "npx"\r\n',
+    );
+    // Appending to a CRLF file uses CRLF too.
+    expect(mod.mergeTomlServerEntry("# keep me\r\n", entry, "/p").body).toBe("# keep me\r\n\r\n" + crlfSection);
+  });
+
+  it("replaces a sub-table whose quoted name contains ]", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const { body, replaced } = mod.mergeTomlServerEntry(
+      "[mcp_servers.voyagier]\n" +
+        'url = "https://old"\n' +
+        "\n" +
+        '[mcp_servers.voyagier.tools."search[docs]"]\n' +
+        'approval_mode = "approve"\n' +
+        "\n" +
+        "[mcp_servers.context7]\n" +
+        'command = "npx"\n',
+      entry,
+      "/p",
+    );
+    expect(replaced).toBe(true);
+    expect(body).toBe(mod.renderTomlSection(entry) + "\n" + "[mcp_servers.context7]\n" + 'command = "npx"\n');
+  });
+
+  it("replaces a quoted-] sub-table header that has a comment after it", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const { body } = mod.mergeTomlServerEntry(
+      "[mcp_servers.voyagier]\n" +
+        'url = "https://old"\n' +
+        "\n" +
+        "[ mcp_servers . voyagier . tools . 'a]b' ]   # note on the tool\n" +
+        'approval_mode = "approve"\n',
+      entry,
+      "/p",
+    );
+    expect(body).toBe(mod.renderTomlSection(entry));
+  });
+
+  it("still aborts on an array-of-tables under voyagier", () => {
+    const aot =
+      "[mcp_servers.voyagier]\n" + 'url = "https://old"\n' + "\n" + '[[mcp_servers.voyagier."x]y"]]\n' + "a = 1\n";
+    expect(() => mod.mergeTomlServerEntry(aot, mod.buildServerEntry("codex", "T"), "/p")).toThrow(
+      /could not be updated safely|cannot update/,
+    );
+  });
+
+  it("does not treat a [-led line inside a multi-line array as a header", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const lists = 'pairs = [\n  ["mcp_servers", "voyagier"],\n  ["a", "b]c"],\n]\n';
+    const { body, replaced } = mod.mergeTomlServerEntry(lists, entry, "/p");
+    expect(replaced).toBe(false);
+    expect(body).toBe(lists + "\n" + mod.renderTomlSection(entry));
+  });
+
+  it("recognizes a header whose key is written with a TOML escape", () => {
+    const { body, replaced } = mod.mergeTomlServerEntry(
+      '[mcp_servers."voya\\u0067ier"]\nurl = "https://old"\n',
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(replaced).toBe(true);
+    expect(body).toBe(mod.renderTomlSection(mod.buildServerEntry("codex", "T")));
+  });
+
+  it("does not treat an array-of-tables [[mcp_servers.voyagier]] as updatable", () => {
+    const aot = "[[mcp_servers.voyagier]]\nurl = \"https://old\"\n";
+    expect(() => mod.mergeTomlServerEntry(aot, mod.buildServerEntry("codex", "T"), "/p")).toThrow(
+      /cannot update/,
+    );
+  });
+
+  it("does not mistake [mcp_servers.voyagier2] for our table", () => {
+    const other = "[mcp_servers.voyagier2]\n" + 'url = "https://two"\n';
+    const { body, replaced } = mod.mergeTomlServerEntry(other, mod.buildServerEntry("codex", "T"), "/p");
+    expect(replaced).toBe(false);
+    expect(body.startsWith(other)).toBe(true);
+    expect(body).toContain("[mcp_servers.voyagier]\n");
+  });
+
+  it("aborts on invalid TOML without touching the file", async () => {
+    const corrupt = "[mcp_servers.other\nurl = \"x\"\n";
+    const path = seed(corrupt);
+
+    const err = await runExpectingError("codex");
+
+    expect(err.code).toBe("STATE_CORRUPT");
+    expect(err.message).toContain(path);
+    expect(err.message).toContain("not valid TOML");
+    expect(readFileSync(path, "utf-8")).toBe(corrupt);
+  });
+
+  it("reports only the position of a TOML error, never the source line, which may hold a token", async () => {
+    const corrupt = "[mcp_servers.other]\nurl = \"https://x\"\n[broken\nbearer = \"Bearer leaked_secret_value\"\n";
+    seed(corrupt);
+
+    const err = await runExpectingError("codex");
+
+    expect(err.code).toBe("STATE_CORRUPT");
+    expect(err.message).toMatch(/not valid TOML \(line 3, column \d+\)/);
+    expect(err.message).not.toContain("leaked_secret_value");
+    expect(err.message).not.toContain("[broken");
+  });
+
+  it("treats an unchanged nan value elsewhere in the file as unchanged", () => {
+    const { body } = mod.mergeTomlServerEntry(
+      "[tuning]\nratio = nan\n",
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(body.startsWith("[tuning]\nratio = nan\n")).toBe(true);
+    expect(body).toContain("[mcp_servers.voyagier]");
+  });
+
+  it("appends without altering trailing whitespace or blank lines at the end of the file", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const section = mod.renderTomlSection(entry);
+    // Trailing spaces on the last comment and extra blank lines are bytes we do not own.
+    const spaced = "# last comment   \n\n\n";
+    expect(mod.mergeTomlServerEntry(spaced, entry, "/p").body).toBe(spaced + section);
+    // One trailing newline gets exactly one blank line before the table.
+    expect(mod.mergeTomlServerEntry('a = 1\n', entry, "/p").body).toBe("a = 1\n\n" + section);
+    // No trailing newline at all gets a newline plus the blank line.
+    expect(mod.mergeTomlServerEntry("a = 1", entry, "/p").body).toBe("a = 1\n\n" + section);
+  });
+
+  it("aborts when mcp_servers is not a table", async () => {
+    const path = seed('mcp_servers = "nope"\n');
+    const err = await runExpectingError("codex");
+    expect(err.code).toBe("STATE_CORRUPT");
+    expect(err.message).toMatch(/not a table/);
+    expect(readFileSync(path, "utf-8")).toBe('mcp_servers = "nope"\n');
+  });
+
+  it("aborts when voyagier is defined as an inline table it cannot safely rewrite", async () => {
+    const inline = "[mcp_servers]\n" + 'voyagier = { url = "https://old" }\n';
+    const path = seed(inline);
+
+    const err = await runExpectingError("codex");
+
+    expect(err.code).toBe("STATE_CORRUPT");
+    expect(err.message).toMatch(/cannot update/);
+    expect(readFileSync(path, "utf-8")).toBe(inline);
+  });
+
+  it("dry-runs with the TOML fragment and the token masked, writing nothing", async () => {
+    await run("codex", "--dry-run");
+
+    expect(existsSync(codexPath())).toBe(false);
+    const out = stdout.join("\n");
+    expect(out).toContain(codexPath());
+    expect(out).toContain("[mcp_servers.voyagier]");
+    expect(out).toContain('http_headers = { Authorization = "Bearer ' + MASKED + '" }');
+    expect(out).not.toContain(TOKEN);
+  });
+
+  it("dry-run leaves an existing config.toml byte-identical", async () => {
+    const existing = "# untouched\n[mcp_servers.voyagier]\nurl = \"https://old\"\n";
+    const path = seed(existing);
+    await run("codex", "--dry-run");
+    expect(readFileSync(path, "utf-8")).toBe(existing);
+  });
+
+  it("masks the token in the --json envelope while writing the real one", async () => {
+    await run("codex", "--json");
+
+    const payload = mockJsonOutput.mock.calls[0]![0] as any;
+    expect(payload.data).toMatchObject({ client: "codex", scope: "global", action: "added" });
+    expect(payload.data.entry).toEqual({
+      url: "https://mcp.voyagier.com/api/mcp",
+      http_headers: { Authorization: `Bearer ${MASKED}` },
+    });
+    expect(JSON.stringify(payload)).not.toContain(TOKEN);
+    expect(readFileSync(codexPath(), "utf-8")).toContain(`Bearer ${TOKEN}`);
+  });
+
+  it("never prints the token on the success path", async () => {
+    await run("codex");
+    const out = stdout.join("\n");
+    expect(out).not.toContain(TOKEN);
+    expect(out).toContain(MASKED);
+  });
+
+  it("creates the new file owner-readable only", async () => {
+    await run("codex");
+    const { statSync } = await import("fs");
+    if (process.platform !== "win32") expect(statSync(codexPath()).mode & 0o777).toBe(0o600);
   });
 });
