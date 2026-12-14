@@ -955,8 +955,11 @@ describe("codex", () => {
       "/cx/config.toml",
     );
     expect(mod.resolveConfigPath("codex", "project", base)).toBe("/w/.codex/config.toml");
-    // A blank CODEX_HOME behaves like unset — never a path relative to the cwd.
+    // A blank or relative CODEX_HOME behaves like unset — never a path relative to the cwd.
     expect(mod.resolveConfigPath("codex", "global", { ...base, codexHome: "" })).toBe(
+      "/h/.codex/config.toml",
+    );
+    expect(mod.resolveConfigPath("codex", "global", { ...base, codexHome: "codex" })).toBe(
       "/h/.codex/config.toml",
     );
   });

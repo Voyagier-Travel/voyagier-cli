@@ -77,7 +77,7 @@ export interface InstallEnv {
   xdgConfigHome?: string;
   /** `$COPILOT_HOME` — relocates the Copilot user config VS Code reads. Ignored when relative. */
   copilotHome?: string;
-  /** `$CODEX_HOME` — relocates Codex's `~/.codex` directory. */
+  /** `$CODEX_HOME` — relocates Codex's `~/.codex` directory. Ignored when relative. */
   codexHome?: string;
 }
 
@@ -95,13 +95,14 @@ export function currentInstallEnv(): InstallEnv {
 
 /**
  * An environment-supplied directory override (`APPDATA`, `XDG_CONFIG_HOME`,
- * `COPILOT_HOME`), or undefined when it is unset, blank or relative — all of
+ * `COPILOT_HOME`, `CODEX_HOME`), or undefined when it is unset, blank or relative — all of
  * which fall back to the home-directory default. The XDG spec requires
  * `XDG_CONFIG_HOME` to be absolute and says to treat a relative value as
  * invalid; the same rule applies to the others because a --global install
  * must never land inside the current project without the project-scope
- * warning. Absoluteness is judged by the target platform's rules, so a
- * Windows path is checked as a Windows path even in a spec on Linux.
+ * warning. `CODEX_HOME` follows the same rule. Absoluteness is judged by
+ * the target platform's rules, so a Windows path is checked as a Windows path
+ * even in a spec on Linux.
  */
 function envDir(value: string | undefined, platform: string): string | undefined {
   if (value === undefined || value.trim() === "") return undefined;
@@ -128,7 +129,7 @@ function copilotHome(env: InstallEnv): string {
 
 /** `$CODEX_HOME`, or the `~/.codex` default. */
 function codexHome(env: InstallEnv): string {
-  return envDir(env.codexHome) ?? join(env.home, ".codex");
+  return envDir(env.codexHome, env.platform) ?? join(env.home, ".codex");
 }
 
 /** The remote-endpoint entry shared by every client that speaks streamable HTTP. */
