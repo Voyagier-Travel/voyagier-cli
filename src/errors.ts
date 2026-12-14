@@ -72,7 +72,24 @@ export enum CliErrorCode {
   RATE_LIMITED = "RATE_LIMITED",
   /** A 3.x command that no longer exists; `message` names the MCP tool that replaces it. */
   COMMAND_REMOVED = "COMMAND_REMOVED",
+
+  // VOY-2917 — declared refusals the server answers under its own code (never API_ERROR)
+  /** A company plan over its travel policy was refused at checkout, before anything was booked: run `request_approval`. */
+  APPROVAL_REQUIRED = "APPROVAL_REQUIRED",
+  /** `request_approval` refused: nobody but the requester could decide it; an approver must be invited first. */
+  NO_ELIGIBLE_APPROVER = "NO_ELIGIBLE_APPROVER",
 }
+
+/**
+ * Codes whose refusal states its own outcome: the write was NOT applied (a
+ * pre-check refusal, or a refusal that names what it closed). A server
+ * write-outcome caveat ("this WRITE errored … may have been applied") is
+ * wrong beside them and is dropped from the message.
+ */
+export const REFUSAL_CODES_NOT_APPLIED: ReadonlySet<CliErrorCode> = new Set([
+  CliErrorCode.APPROVAL_REQUIRED,
+  CliErrorCode.NO_ELIGIBLE_APPROVER,
+]);
 
 export class CliError extends Error {
   /** Optional structured details (blockers, contextual data). Surfaces on --json output. */

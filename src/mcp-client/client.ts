@@ -15,10 +15,12 @@
  *    A 404 on a session-bearing request means the session expired: the
  *    client re-initializes once and retries.
  *  - 429 surfaces as RATE_LIMITED with the server's Retry-After.
- *  - A `tools/call` result with `isError: true` is thrown as API_ERROR with the
- *    tool's own error text, so callers only ever see successful results.
+ *  - A `tools/call` result with `isError: true` is thrown as a CliError with the
+ *    tool's own error text — API_ERROR unless the text signals auth/permission
+ *    or carries a declared refusal code (toolErrorToCliError) — so callers only
+ *    ever see successful results.
  */
-import { CliError, CliErrorCode, authFailedMessage } from "../errors.js";
+import { CliError, CliErrorCode, REFUSAL_CODES_NOT_APPLIED, authFailedMessage } from "../errors.js";
 import { sanitizeExternalData, sanitizeExternalText } from "../utils.js";
 import { TOOL_NAME_PATTERN } from "./schema-flags.js";
 
@@ -223,8 +225,9 @@ export class McpClient {
   }
 
   /**
-   * `tools/call`. Throws API_ERROR (carrying the tool's error text) when the
-   * result is flagged `isError`, so a resolved promise is always a success.
+   * `tools/call`. Throws the CliError toolErrorToCliError maps the tool's error
+   * text to (API_ERROR by default) when the result is flagged `isError`, so a
+   * resolved promise is always a success.
    */
   async toolsCall(name: string, args: Record<string, unknown> = {}): Promise<McpToolResult> {
     const result = (await this.rpc("tools/call", { name, arguments: args })) as McpToolResult | undefined;
@@ -460,9 +463,18 @@ export function rpcErrorToCliError(error: { code?: number; message?: string; dat
 }
 
 /**
+ * The server executor's unknown-write-outcome caveat, as one sentence group
+ * ("This WRITE errored — … nothing happened."). Dropped only beside a code in
+ * REFUSAL_CODES_NOT_APPLIED, where it would contradict the refusal.
+ */
+const WRITE_OUTCOME_CAVEAT = /\s*This WRITE errored[^\n]*/g;
+
+/**
  * Turn a tool's `isError` text into a CliError. When the text is a JSON
  * envelope carrying `code`/`message`, keep them; otherwise the whole text is
- * the message. Always API_ERROR unless the text itself signals auth/permission.
+ * the message. Always API_ERROR unless the text itself signals auth/permission,
+ * or the code is a declared refusal (APPROVAL_REQUIRED, NO_ELIGIBLE_APPROVER),
+ * which is never reported as a write that may have been applied.
  */
 export function toolErrorToCliError(tool: string, text: string): CliError {
   const clean = sanitizeExternalText(text).trim() || `Tool ${tool} failed.`;
@@ -483,6 +495,10 @@ export function toolErrorToCliError(tool: string, text: string): CliError {
     }
   } catch {
     // Plain text error — use it verbatim.
+  }
+  // A declared refusal keeps its code whatever its wording says; the text heuristics below are for untyped errors.
+  if (REFUSAL_CODES_NOT_APPLIED.has(code)) {
+    return new CliError(code, message.replace(WRITE_OUTCOME_CAVEAT, "").trim(), details);
   }
   if (/unauthori[sz]ed|unauthenticated/i.test(message)) {
     return new CliError(CliErrorCode.AUTH_FAILED, authFailedMessage(message));

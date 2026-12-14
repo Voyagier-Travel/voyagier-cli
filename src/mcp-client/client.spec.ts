@@ -300,6 +300,61 @@ describe("error mapping helpers", () => {
     expect(err.details).toMatchObject({ tool: "book", serverDetails: { actual: 1 } });
   });
 
+  // VOY-2917 (B1): a declared refusal is its own code, never API_ERROR, and never "may have been applied".
+  describe("toolErrorToCliError — declared refusals (VOY-2917)", () => {
+    const CAVEAT =
+      "This WRITE errored — that does NOT prove it was rejected: the change may well have been applied and only the response failed. Re-read the affected object before deciding anything; do NOT re-send the same call on the assumption that nothing happened.";
+
+    it("promotes APPROVAL_REQUIRED to the CLI code and carries the server details", () => {
+      const err = toolErrorToCliError(
+        "book_plan",
+        JSON.stringify({
+          code: "APPROVAL_REQUIRED",
+          message: "This booking needs approval before checkout: request approval (request_approval) and book once it is approved.",
+          details: { nextStep: "REQUEST_APPROVAL", approvalLevel: "ANY_APPROVER" },
+        }),
+      );
+      expect(err.code).toBe(CliErrorCode.APPROVAL_REQUIRED);
+      expect(err.message).toBe(
+        "This booking needs approval before checkout: request approval (request_approval) and book once it is approved.",
+      );
+      expect(err.details).toEqual({
+        tool: "book_plan",
+        serverDetails: { nextStep: "REQUEST_APPROVAL", approvalLevel: "ANY_APPROVER" },
+      });
+      expect(err.details?.serverCode).toBeUndefined();
+    });
+
+    it("never reports a declared refusal as a write that may have been applied, even when a server appends the caveat", () => {
+      const refusal = "This booking needs approval before checkout: request approval (request_approval) and book once it is approved.";
+      const err = toolErrorToCliError(
+        "book_plan",
+        JSON.stringify({ code: "APPROVAL_REQUIRED", message: `${refusal}\n${CAVEAT}`, details: {} }),
+      );
+      expect(err.code).toBe(CliErrorCode.APPROVAL_REQUIRED);
+      expect(err.message).toBe(refusal);
+      expect(err.message).not.toMatch(/may well have been applied|WRITE errored/);
+    });
+
+    it("promotes NO_ELIGIBLE_APPROVER the same way, ahead of the forbidden/unauthorized text heuristics", () => {
+      const text =
+        "No one else in Acme can approve this yet. Invite an approver or ask an owner to change the travel policy. (forbidden to decide your own)";
+      const err = toolErrorToCliError("request_approval", JSON.stringify({ code: "NO_ELIGIBLE_APPROVER", message: text, details: {} }));
+      expect(err.code).toBe(CliErrorCode.NO_ELIGIBLE_APPROVER);
+      expect(err.message).toBe(text);
+    });
+
+    it("leaves every other error alone: the caveat stays on an untyped failure, and an unknown code stays API_ERROR", () => {
+      const plain = toolErrorToCliError("set_plan_dates", `Plan not found\n${CAVEAT}`);
+      expect(plain.code).toBe(CliErrorCode.API_ERROR);
+      expect(plain.message).toContain("may well have been applied");
+      const unknown = toolErrorToCliError("book_plan", JSON.stringify({ code: "POLICY_BLOCKED", message: `Outside policy.\n${CAVEAT}` }));
+      expect(unknown.code).toBe(CliErrorCode.API_ERROR);
+      expect(unknown.details).toMatchObject({ serverCode: "POLICY_BLOCKED" });
+      expect(unknown.message).toContain("may well have been applied");
+    });
+  });
+
   it("toolErrorToCliError strips terminal escapes from plain text", () => {
     const err = toolErrorToCliError("x", "\u001b]0;evil\u0007bad thing");
     expect(err.message).toBe("bad thing");
