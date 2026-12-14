@@ -85,16 +85,31 @@ export function currentInstallEnv(): InstallEnv {
   };
 }
 
+/**
+ * An environment-supplied directory, or undefined when it is unset or blank.
+ * `XDG_CONFIG_HOME=` must fall back to `~/.config` like an unset variable
+ * does; joining a blank value would resolve a user-level file relative to
+ * the current directory and write the token there.
+ */
+function envDir(value: string | undefined): string | undefined {
+  return value !== undefined && value.trim() !== "" ? value : undefined;
+}
+
 export type ServerEntry = Record<string, unknown>;
 
 /** The `%APPDATA%` directory on Windows, with the roaming default as fallback. */
 function windowsAppData(env: InstallEnv): string {
-  return env.appData ?? join(env.home, "AppData", "Roaming");
+  return envDir(env.appData) ?? join(env.home, "AppData", "Roaming");
 }
 
 /** `$XDG_CONFIG_HOME`, or the `~/.config` default. */
 function xdgConfigHome(env: InstallEnv): string {
-  return env.xdgConfigHome ?? join(env.home, ".config");
+  return envDir(env.xdgConfigHome) ?? join(env.home, ".config");
+}
+
+/** `$COPILOT_HOME`, or the `~/.copilot` default. */
+function copilotHome(env: InstallEnv): string {
+  return envDir(env.copilotHome) ?? join(env.home, ".copilot");
 }
 
 /** The remote-endpoint entry shared by every client that speaks streamable HTTP. */
@@ -181,7 +196,7 @@ const CLIENTS: Record<ClientId, ClientSpec> = {
     path: (scope, env) =>
       scope === "project"
         ? join(env.cwd, ".mcp.json")
-        : join(env.copilotHome ?? join(env.home, ".copilot"), "mcp-config.json"),
+        : join(copilotHome(env), "mcp-config.json"),
     entry: (token) => ({ type: "http", ...httpEntry(token) }),
     notes: [
       "This is the Copilot-native config VS Code and Copilot CLI share; the editor-managed .vscode/mcp.json format is deprecated and not written.",

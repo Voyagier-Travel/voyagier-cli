@@ -832,6 +832,45 @@ describe("gemini", () => {
   });
 });
 
+describe("mcp install — blank environment overrides", () => {
+  // XDG_CONFIG_HOME= / COPILOT_HOME= / APPDATA= must behave like unset: a
+  // blank value joined into a path would resolve the user-level file
+  // relative to the current directory and put the token there.
+  const base: InstallEnv = { home: "/h", cwd: "/w", platform: "linux" };
+
+  it("falls back to ~/.copilot when COPILOT_HOME is blank", () => {
+    expect(mod.resolveConfigPath("vscode", "global", { ...base, copilotHome: "" })).toBe(
+      "/h/.copilot/mcp-config.json",
+    );
+    expect(mod.resolveConfigPath("vscode", "global", { ...base, copilotHome: "  " })).toBe(
+      "/h/.copilot/mcp-config.json",
+    );
+  });
+
+  it("falls back to ~/.config when XDG_CONFIG_HOME is blank", () => {
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, xdgConfigHome: "" })).toBe(
+      "/h/.config/devin/mcp_config.json",
+    );
+  });
+
+  it("falls back to the roaming default when APPDATA is blank", () => {
+    const win = { ...base, platform: "win32", appData: "" };
+    expect(mod.resolveConfigPath("windsurf", "global", win)).toBe(
+      "/h/AppData/Roaming/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("claude-desktop", "global", win)).toBe(
+      "/h/AppData/Roaming/Claude/claude_desktop_config.json",
+    );
+  });
+
+  it("writes the global vscode file under the home directory, not the cwd, when COPILOT_HOME is blank", async () => {
+    env = { ...env, copilotHome: "" };
+    await run("vscode");
+    expect(existsSync(join(env.home, ".copilot", "mcp-config.json"))).toBe(true);
+    expect(existsSync(join(env.cwd, "mcp-config.json"))).toBe(false);
+  });
+});
+
 describe("mcp install — client list", () => {
   it("names every client in the unknown-client error", async () => {
     const err = await runExpectingError("emacs");
