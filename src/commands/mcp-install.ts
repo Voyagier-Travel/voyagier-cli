@@ -28,7 +28,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { dirname, join } from "path";
+import { dirname, isAbsolute, join } from "path";
 import { getToken } from "../config.js";
 import { CliError, CliErrorCode, authFailedMessage } from "../errors.js";
 import { jsonOutput } from "../output.js";
@@ -68,9 +68,9 @@ export interface InstallEnv {
   platform: string;
   /** `%APPDATA%` on Windows; ignored elsewhere. */
   appData?: string;
-  /** `$XDG_CONFIG_HOME` on macOS/Linux (Windsurf honors it); ignored elsewhere. */
+  /** `$XDG_CONFIG_HOME` on macOS/Linux (Windsurf honors it); ignored elsewhere, and when relative. */
   xdgConfigHome?: string;
-  /** `$COPILOT_HOME` — relocates the Copilot user config VS Code reads. */
+  /** `$COPILOT_HOME` — relocates the Copilot user config VS Code reads. Ignored when relative. */
   copilotHome?: string;
 }
 
@@ -87,12 +87,24 @@ export function currentInstallEnv(): InstallEnv {
 
 /**
  * An environment-supplied directory, or undefined when it is unset or blank.
- * `XDG_CONFIG_HOME=` must fall back to `~/.config` like an unset variable
- * does; joining a blank value would resolve a user-level file relative to
- * the current directory and write the token there.
+ * `APPDATA=` must fall back like an unset variable does; joining a blank
+ * value would resolve a user-level file relative to the current directory
+ * and write the token there.
  */
 function envDir(value: string | undefined): string | undefined {
   return value !== undefined && value.trim() !== "" ? value : undefined;
+}
+
+/**
+ * Like envDir, but a relative path is ignored too. The XDG spec requires
+ * `XDG_CONFIG_HOME` to be absolute and says to treat a relative value as
+ * invalid; we apply the same rule to `COPILOT_HOME`, because a global install
+ * must never land inside the current project without the project-scope
+ * warning.
+ */
+function absoluteEnvDir(value: string | undefined): string | undefined {
+  const dir = envDir(value);
+  return dir !== undefined && isAbsolute(dir) ? dir : undefined;
 }
 
 export type ServerEntry = Record<string, unknown>;
@@ -104,12 +116,12 @@ function windowsAppData(env: InstallEnv): string {
 
 /** `$XDG_CONFIG_HOME`, or the `~/.config` default. */
 function xdgConfigHome(env: InstallEnv): string {
-  return envDir(env.xdgConfigHome) ?? join(env.home, ".config");
+  return absoluteEnvDir(env.xdgConfigHome) ?? join(env.home, ".config");
 }
 
 /** `$COPILOT_HOME`, or the `~/.copilot` default. */
 function copilotHome(env: InstallEnv): string {
-  return envDir(env.copilotHome) ?? join(env.home, ".copilot");
+  return absoluteEnvDir(env.copilotHome) ?? join(env.home, ".copilot");
 }
 
 /** The remote-endpoint entry shared by every client that speaks streamable HTTP. */

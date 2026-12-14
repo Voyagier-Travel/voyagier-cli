@@ -853,6 +853,26 @@ describe("mcp install — blank environment overrides", () => {
     );
   });
 
+  it("ignores a relative XDG_CONFIG_HOME or COPILOT_HOME, as the XDG spec requires", () => {
+    // A relative value would put a "global" install inside the current project.
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, xdgConfigHome: "config" })).toBe(
+      "/h/.config/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, xdgConfigHome: "./x" })).toBe(
+      "/h/.config/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("vscode", "global", { ...base, copilotHome: "copilot" })).toBe(
+      "/h/.copilot/mcp-config.json",
+    );
+  });
+
+  it("writes the global windsurf file under the home directory when XDG_CONFIG_HOME is relative", async () => {
+    env = { ...env, xdgConfigHome: "config" };
+    await run("windsurf");
+    expect(existsSync(join(env.home, ".config", "devin", "mcp_config.json"))).toBe(true);
+    expect(existsSync(join(env.cwd, "config"))).toBe(false);
+  });
+
   it("falls back to the roaming default when APPDATA is blank", () => {
     const win = { ...base, platform: "win32", appData: "" };
     expect(mod.resolveConfigPath("windsurf", "global", win)).toBe(
