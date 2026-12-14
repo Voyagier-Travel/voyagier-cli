@@ -107,8 +107,10 @@ Argument-parse failures (unknown flag, missing required flag, invalid value) hon
 | `NETWORK` | The MCP server could not be reached | check connectivity; `voyagier doctor --json` |
 | `COMMAND_REMOVED` | A 3.x command that no longer exists; `message` names the replacement tool | run the named tool |
 | `STATE_CORRUPT` | `mcp install` found an MCP client config file it could not parse | fix or move that config file, then rerun |
+| `APPROVAL_REQUIRED` | A company plan over its travel policy was refused at `book_plan`; nothing was booked | branch on `details.serverDetails.nextStep`: `REQUEST_APPROVAL` → run `request_approval` (pass `checkoutId` as `checkout_id` when the refusal names one), then `book_plan` once it is approved; `WAIT_FOR_DECISION` → a request (`pendingRequestId`) is already pending: do not request again, wait for the decision |
+| `NO_ELIGIBLE_APPROVER` | `request_approval` refused: nobody but the requester could decide it | an approver must be invited in the web app first |
 
-Server-side outcomes such as a price change or a blocked booking arrive as `API_ERROR` with the server's message; when the server sends a structured code, it is carried in `details.serverCode` (or promoted to `code` when it is one of the codes above).
+Server-side outcomes such as a price change or a blocked booking arrive as `API_ERROR` with the server's message; when the server sends a structured code, it is carried in `details.serverCode` (or promoted to `code` when it is one of the codes above). `APPROVAL_REQUIRED` and `NO_ELIGIBLE_APPROVER` are clean refusals: the write was not applied, so the message never carries the "may have been applied" caveat.
 
 ### Rate limits
 
