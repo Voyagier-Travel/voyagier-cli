@@ -31,7 +31,7 @@ import chalk from "chalk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, join, posix, win32 } from "path";
-import { parse as parseToml } from "smol-toml";
+import { TomlError, parse as parseToml } from "smol-toml";
 import { getToken } from "../config.js";
 import { CliError, CliErrorCode, authFailedMessage } from "../errors.js";
 import { jsonOutput } from "../output.js";
@@ -495,7 +495,8 @@ const ANY_TABLE_HEADER = /^\s*\[/;
 
 /** Deep equality on parsed TOML values (plain data: objects, arrays, scalars, Dates). */
 function sameValue(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
+  // Object.is, not ===: an unchanged `nan` elsewhere in the file must compare equal.
+  if (Object.is(a, b)) return true;
   if (a instanceof Date || b instanceof Date) {
     return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
   }
@@ -560,13 +561,19 @@ export function mergeTomlServerEntry(
     );
   };
 
+  // The parser's messages quote the offending source lines, which in this
+  // file may include a token — ours or someone else's. Only the position is
+  // reported, never the parser's message.
+  const where = (err: unknown): string =>
+    err instanceof TomlError ? ` (line ${err.line}, column ${err.column})` : "";
+
   const text = raw ?? "";
   let before: Record<string, unknown> = {};
   if (text.trim() !== "") {
     try {
       before = parseToml(text) as Record<string, unknown>;
     } catch (err) {
-      abort(`is not valid TOML: ${err instanceof Error ? err.message : String(err)}`);
+      abort(`is not valid TOML${where(err)}.`);
     }
   }
   const servers = before.mcp_servers;
@@ -634,8 +641,12 @@ export function mergeTomlServerEntry(
     const tail = kept.slice(insertAt).join("\n");
     body = head + (head === "" ? "" : "\n") + section + (tail.trim() === "" ? "" : "\n" + tail);
   } else {
-    const trimmed = text.replace(/\s+$/, "");
-    body = trimmed === "" ? section : trimmed + "\n\n" + section;
+    // Append after the original bytes as they are — trailing spaces and
+    // blank lines at the end of the file included — adding only the
+    // separator needed to leave one blank line before the new table.
+    const separator =
+      text === "" || text.endsWith("\n\n") ? "" : text.endsWith("\n") ? "\n" : "\n\n";
+    body = text + separator + section;
   }
   if (!body.endsWith("\n")) body += "\n";
 
@@ -644,9 +655,7 @@ export function mergeTomlServerEntry(
   try {
     after = parseToml(body) as Record<string, unknown>;
   } catch (err) {
-    return abort(
-      `could not be updated safely: the merged file does not parse (${err instanceof Error ? err.message : String(err)}).`,
-    );
+    return abort(`could not be updated safely: the merged file does not parse${where(err)}.`);
   }
   const written = isPlainObject(after.mcp_servers) ? after.mcp_servers[SERVER_KEY] : undefined;
   if (!sameValue(written, entry) || !sameValue(withoutVoyagier(before), withoutVoyagier(after))) {

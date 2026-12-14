@@ -1129,6 +1129,40 @@ describe("codex", () => {
     expect(readFileSync(path, "utf-8")).toBe(corrupt);
   });
 
+  it("reports only the position of a TOML error, never the source line, which may hold a token", async () => {
+    const corrupt = "[mcp_servers.other]\nurl = \"https://x\"\n[broken\nbearer = \"Bearer leaked_secret_value\"\n";
+    seed(corrupt);
+
+    const err = await runExpectingError("codex");
+
+    expect(err.code).toBe("STATE_CORRUPT");
+    expect(err.message).toMatch(/not valid TOML \(line 3, column \d+\)/);
+    expect(err.message).not.toContain("leaked_secret_value");
+    expect(err.message).not.toContain("[broken");
+  });
+
+  it("treats an unchanged nan value elsewhere in the file as unchanged", () => {
+    const { body } = mod.mergeTomlServerEntry(
+      "[tuning]\nratio = nan\n",
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(body.startsWith("[tuning]\nratio = nan\n")).toBe(true);
+    expect(body).toContain("[mcp_servers.voyagier]");
+  });
+
+  it("appends without altering trailing whitespace or blank lines at the end of the file", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const section = mod.renderTomlSection(entry);
+    // Trailing spaces on the last comment and extra blank lines are bytes we do not own.
+    const spaced = "# last comment   \n\n\n";
+    expect(mod.mergeTomlServerEntry(spaced, entry, "/p").body).toBe(spaced + section);
+    // One trailing newline gets exactly one blank line before the table.
+    expect(mod.mergeTomlServerEntry('a = 1\n', entry, "/p").body).toBe("a = 1\n\n" + section);
+    // No trailing newline at all gets a newline plus the blank line.
+    expect(mod.mergeTomlServerEntry("a = 1", entry, "/p").body).toBe("a = 1\n\n" + section);
+  });
+
   it("aborts when mcp_servers is not a table", async () => {
     const path = seed('mcp_servers = "nope"\n');
     const err = await runExpectingError("codex");
