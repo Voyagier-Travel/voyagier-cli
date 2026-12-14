@@ -8,7 +8,7 @@
 
 Plan, price and book real trips from your terminal. Everything syncs to [voyagier.com](https://voyagier.com).
 
-**The CLI is a shell for the Voyagier MCP server: one command per tool.** Every trip-planning command is one MCP tool — `voyagier <tool_name> --<param> <value>` — built at runtime from the server's tool list at `https://mcp.voyagier.com/api/mcp`. The same tools power claude.ai, Claude Desktop and every other MCP client, so there is one implementation of every verb and a tool published on the server shows up in your terminal without an upgrade. For hosts that only speak stdio, `voyagier mcp` is a proxy for the same server.
+**The CLI is a shell for the Voyagier MCP server: one command per tool.** Every trip-planning command is one MCP tool — `voyagier <tool_name> --<param> <value>` — built at runtime from the server's tool list at `https://mcp.voyagier.com/api/mcp`. The same server powers claude.ai, Claude Desktop, ChatGPT and other MCP clients, so there is one implementation of every verb and a tool published on the server shows up in your terminal without an upgrade. The CLI gets every tool; apps that sign in through a browser get a smaller trip-planning set (see [Which tools a client gets](#which-tools-a-client-gets)). For hosts that only speak stdio, `voyagier mcp` is a proxy for the same server.
 
 ```bash
 npm install -g voyagier             # or the canonical package: @voyagier/cli
@@ -110,6 +110,15 @@ voyagier mcp install claude-desktop   # writes claude_desktop_config.json
 It uses your saved token (`voyagier login`), merges a `voyagier` entry into the client's existing config, and leaves every other server in that file untouched. Pass `--dry-run` to see the resolved path and the exact entry before anything is written, or `--token <pat>` to install a specific token. The token is masked in all output and is only ever written into the config file. Restart the client afterwards to pick up the change.
 
 Claude Desktop's config format describes stdio servers only, so that client is pointed at the CLI's local server (`voyagier mcp`) instead. Voyagier can also be added through the remote connectors section of the app settings, which uses the hosted endpoint directly.
+
+### Which tools a client gets
+
+The server lists tools by how the client signs in:
+
+- **Personal Access Token** (the CLI, `voyagier mcp install`, scripts and agents): every tool your account can use.
+- **Browser sign-in (OAuth)** (the claude.ai and ChatGPT connectors, a remote connector added in app settings, or any client that opens a browser to sign in): the trip-planning set. That is search, plan, decide, quote and book, plus your own Travel Wallet and trips. Advisor accounts also get their client and sharing tools. Trip guides, booking imports and back-office tools are not listed.
+
+The smaller set keeps the tool list short enough for chat apps. Your account can do the same things either way; only the list changes. To get every tool in a client that would otherwise sign in through a browser, connect it with a token instead (`voyagier mcp install <client>`).
 
 ## Stdio MCP proxy
 
