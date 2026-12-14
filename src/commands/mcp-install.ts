@@ -1,6 +1,7 @@
 /**
  * `voyagier mcp install <client>` — wire an AI client to the remote Voyagier
- * MCP server in one step (VOY-2043).
+ * MCP server in one step (VOY-2043). Clients: Claude Code, Cursor, Claude
+ * Desktop, VS Code (Copilot), Windsurf, Gemini CLI.
  *
  * Voyagier runs a hosted MCP server at https://mcp.voyagier.com/api/mcp
  * (streamable HTTP, Personal Access Token as a Bearer header). Pointing a
@@ -20,14 +21,14 @@
  *     (home/cwd/platform), so specs can point it at a temp dir.
  *
  * Surface:
- *   voyagier mcp install <claude-code|cursor|claude-desktop>
+ *   voyagier mcp install <claude-code|cursor|claude-desktop|vscode|windsurf|gemini>
  *     [--global] [--project] [--token <pat>] [--dry-run] [--json]
  */
 import { Command } from "commander";
 import chalk from "chalk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { dirname, join } from "path";
+import { dirname, join, posix, win32 } from "path";
 import { getToken } from "../config.js";
 import { CliError, CliErrorCode, authFailedMessage } from "../errors.js";
 import { jsonOutput } from "../output.js";
@@ -38,16 +39,23 @@ export const MCP_ENDPOINT = "https://mcp.voyagier.com/api/mcp";
 /** The key our entry occupies under `mcpServers`. */
 export const SERVER_KEY = "voyagier";
 
-export type ClientId = "claude-code" | "cursor" | "claude-desktop";
+export type ClientId =
+  | "claude-code"
+  | "cursor"
+  | "claude-desktop"
+  | "vscode"
+  | "windsurf"
+  | "gemini";
 export type Scope = "project" | "global";
 
-export const CLIENT_IDS: readonly ClientId[] = ["claude-code", "cursor", "claude-desktop"] as const;
-
-const CLIENT_LABELS: Record<ClientId, string> = {
-  "claude-code": "Claude Code",
-  cursor: "Cursor",
-  "claude-desktop": "Claude Desktop",
-};
+export const CLIENT_IDS: readonly ClientId[] = [
+  "claude-code",
+  "cursor",
+  "claude-desktop",
+  "vscode",
+  "windsurf",
+  "gemini",
+] as const;
 
 /**
  * Where the command reads its notion of "the machine" from. Injected rather
@@ -58,8 +66,12 @@ export interface InstallEnv {
   home: string;
   cwd: string;
   platform: string;
-  /** `%APPDATA%` on Windows; ignored elsewhere. */
+  /** `%APPDATA%` on Windows; ignored elsewhere, and when relative. */
   appData?: string;
+  /** `$XDG_CONFIG_HOME` on macOS/Linux (Windsurf honors it); ignored elsewhere, and when relative. */
+  xdgConfigHome?: string;
+  /** `$COPILOT_HOME` — relocates the Copilot user config VS Code reads. Ignored when relative. */
+  copilotHome?: string;
 }
 
 export function currentInstallEnv(): InstallEnv {
@@ -68,13 +80,174 @@ export function currentInstallEnv(): InstallEnv {
     cwd: process.cwd(),
     platform: process.platform,
     appData: process.env.APPDATA,
+    xdgConfigHome: process.env.XDG_CONFIG_HOME,
+    copilotHome: process.env.COPILOT_HOME,
   };
 }
 
+/**
+ * An environment-supplied directory override (`APPDATA`, `XDG_CONFIG_HOME`,
+ * `COPILOT_HOME`), or undefined when it is unset, blank or relative — all of
+ * which fall back to the home-directory default. The XDG spec requires
+ * `XDG_CONFIG_HOME` to be absolute and says to treat a relative value as
+ * invalid; the same rule applies to the others because a --global install
+ * must never land inside the current project without the project-scope
+ * warning. Absoluteness is judged by the target platform's rules, so a
+ * Windows path is checked as a Windows path even in a spec on Linux.
+ */
+function envDir(value: string | undefined, platform: string): string | undefined {
+  if (value === undefined || value.trim() === "") return undefined;
+  const isAbsolute = platform === "win32" ? win32.isAbsolute : posix.isAbsolute;
+  return isAbsolute(value) ? value : undefined;
+}
+
+export type ServerEntry = Record<string, unknown>;
+
+/** The `%APPDATA%` directory on Windows, with the roaming default as fallback. */
+function windowsAppData(env: InstallEnv): string {
+  return envDir(env.appData, env.platform) ?? join(env.home, "AppData", "Roaming");
+}
+
+/** `$XDG_CONFIG_HOME`, or the `~/.config` default. */
+function xdgConfigHome(env: InstallEnv): string {
+  return envDir(env.xdgConfigHome, env.platform) ?? join(env.home, ".config");
+}
+
+/** `$COPILOT_HOME`, or the `~/.copilot` default. */
+function copilotHome(env: InstallEnv): string {
+  return envDir(env.copilotHome, env.platform) ?? join(env.home, ".copilot");
+}
+
+/** The remote-endpoint entry shared by every client that speaks streamable HTTP. */
+function httpEntry(token: string): ServerEntry {
+  return {
+    url: MCP_ENDPOINT,
+    headers: { Authorization: `Bearer ${token}` },
+  };
+}
+
+/**
+ * Everything that differs between clients, in one place: where the config
+ * lives per scope, which scope is the default, whether a project scope exists
+ * at all, and what the `voyagier` entry looks like. Adding a client means
+ * adding a row here (plus the help text below).
+ */
+interface ClientSpec {
+  label: string;
+  /** The scope used when the caller passes neither --global nor --project. */
+  defaultScope: Scope;
+  /** Set when the client has one config file only; the text is the --project rejection. */
+  projectUnsupported?: string;
+  /** Absolute path of the config file for a scope. Pure. */
+  path: (scope: Scope, env: InstallEnv) => string;
+  /** The `mcpServers.voyagier` value. */
+  entry: (token: string) => ServerEntry;
+  /** Extra guidance printed alongside the result. */
+  notes?: string[];
+}
+
+const CLIENTS: Record<ClientId, ClientSpec> = {
+  // Claude Code's own default is the project file. It labels the transport
+  // with `type`.
+  "claude-code": {
+    label: "Claude Code",
+    defaultScope: "project",
+    path: (scope, env) =>
+      scope === "project" ? join(env.cwd, ".mcp.json") : join(env.home, ".claude.json"),
+    entry: (token) => ({ type: "http", ...httpEntry(token) }),
+  },
+  // Cursor's default is the user file; it infers the transport from `url`.
+  cursor: {
+    label: "Cursor",
+    defaultScope: "global",
+    path: (scope, env) =>
+      scope === "project"
+        ? join(env.cwd, ".cursor", "mcp.json")
+        : join(env.home, ".cursor", "mcp.json"),
+    entry: httpEntry,
+  },
+  // Claude Desktop's config format only describes stdio servers, so it gets
+  // the local CLI bridge with the token in the environment. One user-level
+  // file, location varies by platform.
+  "claude-desktop": {
+    label: "Claude Desktop",
+    defaultScope: "global",
+    projectUnsupported:
+      "Claude Desktop reads a single user-level config file; --project does not apply. Re-run without it.",
+    path: (_scope, env) => {
+      const file = "claude_desktop_config.json";
+      if (env.platform === "darwin") {
+        return join(env.home, "Library", "Application Support", "Claude", file);
+      }
+      if (env.platform === "win32") return join(windowsAppData(env), "Claude", file);
+      return join(env.home, ".config", "Claude", file);
+    },
+    entry: (token) => ({
+      command: "npx",
+      args: ["-y", "@voyagier/cli", "mcp"],
+      env: { VOYAGIER_TOKEN: token },
+    }),
+    notes: [
+      "Claude Desktop can also reach Voyagier through a remote connector in the app's settings, which uses the hosted endpoint directly.",
+    ],
+  },
+  // VS Code reads MCP servers through the Copilot harness. Its native files
+  // are the Copilot user config (shared with Copilot CLI) and the
+  // workspace-root .mcp.json — the same file and entry shape Claude Code
+  // uses. The older editor-managed .vscode/mcp.json ("servers") format is
+  // deprecated and only forwarded, so it is not written.
+  vscode: {
+    label: "VS Code",
+    defaultScope: "global",
+    path: (scope, env) =>
+      scope === "project"
+        ? join(env.cwd, ".mcp.json")
+        : join(copilotHome(env), "mcp-config.json"),
+    entry: (token) => ({ type: "http", ...httpEntry(token) }),
+    notes: [
+      "This is the Copilot-native config VS Code and Copilot CLI share; the editor-managed .vscode/mcp.json format is deprecated and not written.",
+    ],
+  },
+  // Windsurf (Devin Desktop) keeps Cascade's MCP servers in the Devin config
+  // directory; remote servers use `serverUrl`. Project scope is
+  // .devin/mcp_config.json. Older builds read ~/.codeium/windsurf/ instead.
+  windsurf: {
+    label: "Windsurf",
+    defaultScope: "global",
+    path: (scope, env) => {
+      const file = "mcp_config.json";
+      if (scope === "project") return join(env.cwd, ".devin", file);
+      if (env.platform === "win32") return join(windowsAppData(env), "devin", file);
+      return join(xdgConfigHome(env), "devin", file);
+    },
+    entry: (token) => ({
+      serverUrl: MCP_ENDPOINT,
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    notes: [
+      "Older Windsurf builds read ~/.codeium/windsurf/mcp_config.json instead; \"Open MCP config file\" in Cascade's MCP menu shows which file your build uses.",
+    ],
+  },
+  // Gemini CLI keeps MCP servers under `mcpServers` in its settings.json;
+  // streamable HTTP is `httpUrl`. Its own `gemini mcp add` defaults to the
+  // project file.
+  gemini: {
+    label: "Gemini CLI",
+    defaultScope: "project",
+    path: (scope, env) =>
+      scope === "project"
+        ? join(env.cwd, ".gemini", "settings.json")
+        : join(env.home, ".gemini", "settings.json"),
+    entry: (token) => ({
+      httpUrl: MCP_ENDPOINT,
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+  },
+};
+
 /** The scope used when the caller passes neither --global nor --project. */
 export function defaultScope(client: ClientId): Scope {
-  // Claude Code's own default is the project file; Cursor's is the user file.
-  return client === "claude-code" ? "project" : "global";
+  return CLIENTS[client].defaultScope;
 }
 
 export function parseClientId(raw: string): ClientId {
@@ -98,11 +271,9 @@ export function resolveScope(
   if (opts.global && opts.project) {
     throw new CliError(CliErrorCode.VALIDATION, "Pass either --global or --project, not both.");
   }
-  if (client === "claude-desktop" && opts.project) {
-    throw new CliError(
-      CliErrorCode.VALIDATION,
-      "Claude Desktop reads a single user-level config file; --project does not apply. Re-run without it.",
-    );
+  const unsupported = CLIENTS[client].projectUnsupported;
+  if (unsupported !== undefined && opts.project) {
+    throw new CliError(CliErrorCode.VALIDATION, unsupported);
   }
   if (opts.global) return "global";
   if (opts.project) return "project";
@@ -111,51 +282,20 @@ export function resolveScope(
 
 /** Absolute path of the config file for a client + scope. Pure. */
 export function resolveConfigPath(client: ClientId, scope: Scope, env: InstallEnv): string {
-  if (client === "claude-code") {
-    return scope === "project" ? join(env.cwd, ".mcp.json") : join(env.home, ".claude.json");
-  }
-  if (client === "cursor") {
-    return scope === "project"
-      ? join(env.cwd, ".cursor", "mcp.json")
-      : join(env.home, ".cursor", "mcp.json");
-  }
-  // claude-desktop — one user-level file, location varies by platform.
-  const file = "claude_desktop_config.json";
-  if (env.platform === "darwin") {
-    return join(env.home, "Library", "Application Support", "Claude", file);
-  }
-  if (env.platform === "win32") {
-    const appData = env.appData ?? join(env.home, "AppData", "Roaming");
-    return join(appData, "Claude", file);
-  }
-  return join(env.home, ".config", "Claude", file);
+  return CLIENTS[client].path(scope, env);
 }
-
-export type ServerEntry = Record<string, unknown>;
 
 /**
  * The `mcpServers.voyagier` value for a client.
  *
- * Claude Code and Cursor both speak streamable HTTP and get the remote
- * endpoint directly; Claude Code labels the transport with `type`, Cursor
- * infers it from the presence of `url`. Claude Desktop's config format only
- * describes stdio servers, so it gets the local CLI bridge with the token in
- * the environment instead.
+ * Every HTTP-capable client gets the remote endpoint directly, under the
+ * key its config format uses for streamable HTTP (`url`, `serverUrl`,
+ * `httpUrl`), with the token as a Bearer header. Claude Desktop's config
+ * format only describes stdio servers, so it gets the local CLI bridge with
+ * the token in the environment instead.
  */
 export function buildServerEntry(client: ClientId, token: string): ServerEntry {
-  if (client === "claude-desktop") {
-    return {
-      command: "npx",
-      args: ["-y", "@voyagier/cli", "mcp"],
-      env: { VOYAGIER_TOKEN: token },
-    };
-  }
-  const http: ServerEntry = {
-    url: MCP_ENDPOINT,
-    headers: { Authorization: `Bearer ${token}` },
-  };
-  if (client === "claude-code") return { type: "http", ...http };
-  return http;
+  return CLIENTS[client].entry(token);
 }
 
 /**
@@ -319,12 +459,7 @@ export function resolveToken(explicit?: string): string {
  * route that can.
  */
 export function clientNotes(client: ClientId, scope: Scope): string[] {
-  const notes: string[] = [];
-  if (client === "claude-desktop") {
-    notes.push(
-      "Claude Desktop can also reach Voyagier through a remote connector in the app's settings, which uses the hosted endpoint directly.",
-    );
-  }
+  const notes: string[] = [...(CLIENTS[client].notes ?? [])];
   if (scope === "project") {
     notes.push("This file holds your access token — keep it out of version control.");
   }
@@ -354,9 +489,12 @@ export function registerMcpInstallCommand(
       "after",
       `
 Defaults:
-  claude-code     --project  → ./.mcp.json            (--global → ~/.claude.json)
-  cursor          --global   → ~/.cursor/mcp.json     (--project → ./.cursor/mcp.json)
+  claude-code     --project  → ./.mcp.json                   (--global → ~/.claude.json)
+  cursor          --global   → ~/.cursor/mcp.json            (--project → ./.cursor/mcp.json)
   claude-desktop  --global   → claude_desktop_config.json
+  vscode          --global   → ~/.copilot/mcp-config.json    (--project → ./.mcp.json)
+  windsurf        --global   → ~/.config/devin/mcp_config.json (--project → ./.devin/mcp_config.json)
+  gemini          --project  → ./.gemini/settings.json       (--global → ~/.gemini/settings.json)
 
 Existing servers in the file are preserved; only the "${SERVER_KEY}" entry is added or updated.`,
     )
@@ -379,7 +517,7 @@ Existing servers in the file are preserved; only the "${SERVER_KEY}" entry is ad
 
         if (!dryRun) writeInstallPlan(plan);
 
-        const label = CLIENT_LABELS[client];
+        const label = CLIENTS[client].label;
         const restart = `Restart ${label} to pick up the change.`;
         const notes = clientNotes(client, scope);
 

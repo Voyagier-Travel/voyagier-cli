@@ -30,13 +30,15 @@ jest.unstable_mockModule("../output.js", () => ({
 
 // ── Dynamic imports ────────────────────────────────────────────────────────
 
-type ClientId = "claude-code" | "cursor" | "claude-desktop";
+type ClientId = "claude-code" | "cursor" | "claude-desktop" | "vscode" | "windsurf" | "gemini";
 type Scope = "project" | "global";
 interface InstallEnv {
   home: string;
   cwd: string;
   platform: string;
   appData?: string;
+  xdgConfigHome?: string;
+  copilotHome?: string;
 }
 
 let mod: typeof import("./mcp-install.js");
@@ -518,5 +520,396 @@ describe("mcp install — file handling details", () => {
   it("warns that a project-scope file carries a token", async () => {
     await run("claude-code");
     expect(stdout.join("\n")).toMatch(/out of version control/i);
+  });
+});
+
+// ── VS Code, Windsurf, Gemini CLI ──────────────────────────────────────────
+//
+// Each new client is pinned on the same contract as the first three: where
+// the file lives per scope and platform, the exact entry shape, merge into a
+// file holding other servers, in-place update, corrupt-file abort, and a
+// masked dry run.
+
+describe("vscode", () => {
+  const base: InstallEnv = { home: "/h", cwd: "/w", platform: "linux" };
+
+  it("resolves the Copilot user config by default and honors $COPILOT_HOME", () => {
+    expect(mod.defaultScope("vscode")).toBe<Scope>("global");
+    expect(mod.resolveConfigPath("vscode", "global", base)).toBe("/h/.copilot/mcp-config.json");
+    expect(mod.resolveConfigPath("vscode", "global", { ...base, copilotHome: "/c" })).toBe(
+      "/c/mcp-config.json",
+    );
+  });
+
+  it("resolves the workspace-root .mcp.json for --project, the file Claude Code shares", () => {
+    expect(mod.resolveConfigPath("vscode", "project", base)).toBe("/w/.mcp.json");
+    expect(mod.resolveConfigPath("vscode", "project", base)).toBe(
+      mod.resolveConfigPath("claude-code", "project", base),
+    );
+  });
+
+  it("writes a typed http entry with the bearer header", () => {
+    expect(mod.buildServerEntry("vscode", "T")).toEqual({
+      type: "http",
+      url: "https://mcp.voyagier.com/api/mcp",
+      headers: { Authorization: "Bearer T" },
+    });
+  });
+
+  it("creates ~/.copilot/mcp-config.json under mcpServers", async () => {
+    await run("vscode");
+    const config = readJson(join(env.home, ".copilot", "mcp-config.json"));
+    expect(config).toEqual({
+      mcpServers: {
+        voyagier: {
+          type: "http",
+          url: "https://mcp.voyagier.com/api/mcp",
+          headers: { Authorization: `Bearer ${TOKEN}` },
+        },
+      },
+    });
+    expect(stdout.join("\n")).toMatch(/Restart VS Code/);
+  });
+
+  it("merges into a Copilot config that already lists other servers", async () => {
+    const dir = join(env.home, ".copilot");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "mcp-config.json");
+    writeFileSync(
+      path,
+      JSON.stringify(
+        {
+          mcpServers: {
+            playwright: { type: "local", command: "npx", args: ["@playwright/mcp@latest"], tools: ["*"] },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    await run("vscode");
+
+    const config = readJson(path);
+    expect(config.mcpServers.playwright).toEqual({
+      type: "local",
+      command: "npx",
+      args: ["@playwright/mcp@latest"],
+      tools: ["*"],
+    });
+    expect(config.mcpServers.voyagier.type).toBe("http");
+  });
+
+  it("updates an existing voyagier entry in the project .mcp.json", async () => {
+    const path = join(env.cwd, ".mcp.json");
+    writeFileSync(path, JSON.stringify({ mcpServers: { voyagier: { type: "http", url: "https://old" } } }));
+
+    await run("vscode", "--project");
+
+    expect(readJson(path).mcpServers.voyagier.url).toBe("https://mcp.voyagier.com/api/mcp");
+    expect(stdout.join("\n")).toContain("Updated");
+  });
+
+  it("aborts on a corrupt file without touching it", async () => {
+    const dir = join(env.home, ".copilot");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "mcp-config.json");
+    writeFileSync(path, "{ nope");
+
+    const err = await runExpectingError("vscode");
+
+    expect(err.code).toBe("STATE_CORRUPT");
+    expect(readFileSync(path, "utf-8")).toBe("{ nope");
+  });
+
+  it("dry-runs with the token masked and nothing written", async () => {
+    await run("vscode", "--dry-run");
+    expect(existsSync(join(env.home, ".copilot", "mcp-config.json"))).toBe(false);
+    const out = stdout.join("\n");
+    expect(out).toContain(join(env.home, ".copilot", "mcp-config.json"));
+    expect(out).toContain(MASKED);
+    expect(out).not.toContain(TOKEN);
+  });
+
+  it("masks the token in the --json envelope", async () => {
+    await run("vscode", "--json");
+    const payload = mockJsonOutput.mock.calls[0]![0] as any;
+    expect(payload.data).toMatchObject({ client: "vscode", scope: "global", action: "added" });
+    expect(payload.data.entry.headers.Authorization).toBe(`Bearer ${MASKED}`);
+    expect(JSON.stringify(payload)).not.toContain(TOKEN);
+  });
+});
+
+describe("windsurf", () => {
+  const base: InstallEnv = { home: "/h", cwd: "/w", platform: "linux" };
+
+  it("resolves the Devin config directory per platform, honoring $XDG_CONFIG_HOME", () => {
+    expect(mod.defaultScope("windsurf")).toBe<Scope>("global");
+    expect(mod.resolveConfigPath("windsurf", "global", base)).toBe("/h/.config/devin/mcp_config.json");
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, platform: "darwin" })).toBe(
+      "/h/.config/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, xdgConfigHome: "/x" })).toBe(
+      "/x/devin/mcp_config.json",
+    );
+  });
+
+  it("uses %APPDATA% on Windows with the roaming fallback", () => {
+    expect(
+      mod.resolveConfigPath("windsurf", "global", { ...base, platform: "win32", appData: "C:\\AD" }),
+    ).toContain("C:\\AD");
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, platform: "win32" })).toBe(
+      "/h/AppData/Roaming/devin/mcp_config.json",
+    );
+  });
+
+  it("resolves .devin/mcp_config.json for --project", () => {
+    expect(mod.resolveConfigPath("windsurf", "project", base)).toBe("/w/.devin/mcp_config.json");
+  });
+
+  it("writes a serverUrl entry with the bearer header", () => {
+    expect(mod.buildServerEntry("windsurf", "T")).toEqual({
+      serverUrl: "https://mcp.voyagier.com/api/mcp",
+      headers: { Authorization: "Bearer T" },
+    });
+  });
+
+  it("creates the user config, making the directory", async () => {
+    await run("windsurf");
+    const config = readJson(join(env.home, ".config", "devin", "mcp_config.json"));
+    expect(config.mcpServers.voyagier).toEqual({
+      serverUrl: "https://mcp.voyagier.com/api/mcp",
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    });
+    expect(stdout.join("\n")).toMatch(/Restart Windsurf/);
+    expect(stdout.join("\n")).toMatch(/\.codeium\/windsurf/);
+  });
+
+  it("creates ./.devin/mcp_config.json for --project", async () => {
+    await run("windsurf", "--project");
+    expect(existsSync(join(env.cwd, ".devin", "mcp_config.json"))).toBe(true);
+    expect(stdout.join("\n")).toMatch(/out of version control/i);
+  });
+
+  it("merges into a config with other servers and updates its own entry", async () => {
+    const dir = join(env.home, ".config", "devin");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "mcp_config.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        mcpServers: {
+          other: { command: "node", args: ["x.js"] },
+          voyagier: { serverUrl: "https://old" },
+        },
+      }),
+    );
+
+    await run("windsurf");
+
+    const config = readJson(path);
+    expect(config.mcpServers.other).toEqual({ command: "node", args: ["x.js"] });
+    expect(config.mcpServers.voyagier.serverUrl).toBe("https://mcp.voyagier.com/api/mcp");
+    expect(stdout.join("\n")).toContain("Updated");
+  });
+
+  it("aborts on a corrupt file without touching it", async () => {
+    const dir = join(env.home, ".config", "devin");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "mcp_config.json");
+    writeFileSync(path, "[]");
+
+    const err = await runExpectingError("windsurf");
+
+    expect(err.code).toBe("STATE_CORRUPT");
+    expect(readFileSync(path, "utf-8")).toBe("[]");
+  });
+
+  it("dry-runs with the token masked and nothing written", async () => {
+    await run("windsurf", "--dry-run", "--json");
+    expect(existsSync(join(env.home, ".config", "devin", "mcp_config.json"))).toBe(false);
+    const payload = mockJsonOutput.mock.calls[0]![0] as any;
+    expect(payload.data.action).toBe("none");
+    expect(payload.data.entry.serverUrl).toBe("https://mcp.voyagier.com/api/mcp");
+    expect(JSON.stringify(payload)).not.toContain(TOKEN);
+  });
+});
+
+describe("gemini", () => {
+  const base: InstallEnv = { home: "/h", cwd: "/w", platform: "linux" };
+
+  it("defaults to the project settings file, like gemini mcp add", () => {
+    expect(mod.defaultScope("gemini")).toBe<Scope>("project");
+    expect(mod.resolveConfigPath("gemini", "project", base)).toBe("/w/.gemini/settings.json");
+    expect(mod.resolveConfigPath("gemini", "global", base)).toBe("/h/.gemini/settings.json");
+  });
+
+  it("writes an httpUrl entry with the bearer header", () => {
+    expect(mod.buildServerEntry("gemini", "T")).toEqual({
+      httpUrl: "https://mcp.voyagier.com/api/mcp",
+      headers: { Authorization: "Bearer T" },
+    });
+  });
+
+  it("creates ./.gemini/settings.json by default", async () => {
+    await run("gemini");
+    const config = readJson(join(env.cwd, ".gemini", "settings.json"));
+    expect(config).toEqual({
+      mcpServers: {
+        voyagier: {
+          httpUrl: "https://mcp.voyagier.com/api/mcp",
+          headers: { Authorization: `Bearer ${TOKEN}` },
+        },
+      },
+    });
+    expect(stdout.join("\n")).toMatch(/Restart Gemini CLI/);
+  });
+
+  it("creates ~/.gemini/settings.json for --global", async () => {
+    await run("gemini", "--global");
+    expect(existsSync(join(env.home, ".gemini", "settings.json"))).toBe(true);
+    expect(existsSync(join(env.cwd, ".gemini", "settings.json"))).toBe(false);
+  });
+
+  it("keeps the rest of settings.json, which holds Gemini's other settings", async () => {
+    const dir = join(env.home, ".gemini");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "settings.json");
+    writeFileSync(
+      path,
+      JSON.stringify(
+        {
+          theme: "Default",
+          selectedAuthType: "oauth-personal",
+          mcp: { allowed: ["voyagier"] },
+          mcpServers: { github: { command: "docker", args: ["run"] } },
+        },
+        null,
+        2,
+      ),
+    );
+
+    await run("gemini", "--global");
+
+    const config = readJson(path);
+    expect(config.theme).toBe("Default");
+    expect(config.selectedAuthType).toBe("oauth-personal");
+    expect(config.mcp).toEqual({ allowed: ["voyagier"] });
+    expect(config.mcpServers.github).toEqual({ command: "docker", args: ["run"] });
+    expect(config.mcpServers.voyagier.httpUrl).toBe("https://mcp.voyagier.com/api/mcp");
+    expect(readFileSync(path, "utf-8")).toContain('\n  "theme"');
+  });
+
+  it("updates an existing voyagier entry in place", async () => {
+    mkdirSync(join(env.cwd, ".gemini"), { recursive: true });
+    const path = join(env.cwd, ".gemini", "settings.json");
+    writeFileSync(path, JSON.stringify({ mcpServers: { voyagier: { httpUrl: "https://old" } } }));
+
+    await run("gemini");
+
+    expect(readJson(path).mcpServers.voyagier.httpUrl).toBe("https://mcp.voyagier.com/api/mcp");
+    expect(stdout.join("\n")).toContain("Updated");
+  });
+
+  it("aborts on a corrupt file without touching it", async () => {
+    mkdirSync(join(env.cwd, ".gemini"), { recursive: true });
+    const path = join(env.cwd, ".gemini", "settings.json");
+    writeFileSync(path, '{"mcpServers": 1}');
+
+    const err = await runExpectingError("gemini");
+
+    expect(err.code).toBe("STATE_CORRUPT");
+    expect(readFileSync(path, "utf-8")).toBe('{"mcpServers": 1}');
+  });
+
+  it("dry-runs with the token masked and nothing written", async () => {
+    await run("gemini", "--dry-run");
+    expect(existsSync(join(env.cwd, ".gemini", "settings.json"))).toBe(false);
+    const out = stdout.join("\n");
+    expect(out).toContain("httpUrl");
+    expect(out).toContain(MASKED);
+    expect(out).not.toContain(TOKEN);
+  });
+});
+
+describe("mcp install — blank environment overrides", () => {
+  // XDG_CONFIG_HOME= / COPILOT_HOME= / APPDATA= must behave like unset: a
+  // blank value joined into a path would resolve the user-level file
+  // relative to the current directory and put the token there.
+  const base: InstallEnv = { home: "/h", cwd: "/w", platform: "linux" };
+
+  it("falls back to ~/.copilot when COPILOT_HOME is blank", () => {
+    expect(mod.resolveConfigPath("vscode", "global", { ...base, copilotHome: "" })).toBe(
+      "/h/.copilot/mcp-config.json",
+    );
+    expect(mod.resolveConfigPath("vscode", "global", { ...base, copilotHome: "  " })).toBe(
+      "/h/.copilot/mcp-config.json",
+    );
+  });
+
+  it("falls back to ~/.config when XDG_CONFIG_HOME is blank", () => {
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, xdgConfigHome: "" })).toBe(
+      "/h/.config/devin/mcp_config.json",
+    );
+  });
+
+  it("ignores a relative XDG_CONFIG_HOME or COPILOT_HOME, as the XDG spec requires", () => {
+    // A relative value would put a "global" install inside the current project.
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, xdgConfigHome: "config" })).toBe(
+      "/h/.config/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("windsurf", "global", { ...base, xdgConfigHome: "./x" })).toBe(
+      "/h/.config/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("vscode", "global", { ...base, copilotHome: "copilot" })).toBe(
+      "/h/.copilot/mcp-config.json",
+    );
+  });
+
+  it("ignores a relative APPDATA on Windows, judged by Windows path rules", () => {
+    const win = { ...base, platform: "win32" };
+    expect(mod.resolveConfigPath("windsurf", "global", { ...win, appData: "AppData\\Roaming" })).toBe(
+      "/h/AppData/Roaming/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("claude-desktop", "global", { ...win, appData: "Roaming" })).toBe(
+      "/h/AppData/Roaming/Claude/claude_desktop_config.json",
+    );
+    // A drive-letter path is absolute on Windows even though it is not on POSIX.
+    expect(mod.resolveConfigPath("vscode", "global", { ...win, copilotHome: "C:\\cp" })).toBe(
+      join("C:\\cp", "mcp-config.json"),
+    );
+  });
+
+  it("writes the global windsurf file under the home directory when XDG_CONFIG_HOME is relative", async () => {
+    env = { ...env, xdgConfigHome: "config" };
+    await run("windsurf");
+    expect(existsSync(join(env.home, ".config", "devin", "mcp_config.json"))).toBe(true);
+    expect(existsSync(join(env.cwd, "config"))).toBe(false);
+  });
+
+  it("falls back to the roaming default when APPDATA is blank", () => {
+    const win = { ...base, platform: "win32", appData: "" };
+    expect(mod.resolveConfigPath("windsurf", "global", win)).toBe(
+      "/h/AppData/Roaming/devin/mcp_config.json",
+    );
+    expect(mod.resolveConfigPath("claude-desktop", "global", win)).toBe(
+      "/h/AppData/Roaming/Claude/claude_desktop_config.json",
+    );
+  });
+
+  it("writes the global vscode file under the home directory, not the cwd, when COPILOT_HOME is blank", async () => {
+    env = { ...env, copilotHome: "" };
+    await run("vscode");
+    expect(existsSync(join(env.home, ".copilot", "mcp-config.json"))).toBe(true);
+    expect(existsSync(join(env.cwd, "mcp-config.json"))).toBe(false);
+  });
+});
+
+describe("mcp install — client list", () => {
+  it("names every client in the unknown-client error", async () => {
+    const err = await runExpectingError("emacs");
+    for (const id of ["claude-code", "cursor", "claude-desktop", "vscode", "windsurf", "gemini"]) {
+      expect(err.message).toContain(id);
+    }
   });
 });

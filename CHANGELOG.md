@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **`voyagier mcp install` supports VS Code, Windsurf and Gemini CLI** (VOY-2043). `vscode` writes the Copilot-native config (`~/.copilot/mcp-config.json`, or the workspace-root `.mcp.json` with `--project`) as a typed `http` entry; `windsurf` writes `~/.config/devin/mcp_config.json` (`--project`: `./.devin/mcp_config.json`) with `serverUrl`; `gemini` writes `./.gemini/settings.json` (`--global`: `~/.gemini/settings.json`) with `httpUrl`. Same contract as before: only the `voyagier` entry is touched, an unparseable file aborts with `STATE_CORRUPT`, the token is masked in output, `--dry-run` and `--json` apply.
 - **Your own Travel Wallet** (VOY-2798). The server now publishes six tools that act only on the token owner's wallet: you and the people you personally travel with. They are `list_wallet_travellers`, `add_wallet_traveller`, `update_wallet_traveller`, `add_wallet_document`, `update_wallet_document` and `delete_wallet_document`. Numbers come back as the last 4 only. Sharing with an advisor stays in the web app.
 
 ### Changed
