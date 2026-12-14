@@ -126,6 +126,11 @@ function copilotHome(env: InstallEnv): string {
   return envDir(env.copilotHome, env.platform) ?? join(env.home, ".copilot");
 }
 
+/** `$CODEX_HOME`, or the `~/.codex` default. */
+function codexHome(env: InstallEnv): string {
+  return envDir(env.codexHome) ?? join(env.home, ".codex");
+}
+
 /** The remote-endpoint entry shared by every client that speaks streamable HTTP. */
 function httpEntry(token: string): ServerEntry {
   return {
@@ -266,7 +271,7 @@ const CLIENTS: Record<ClientId, ClientSpec> = {
     path: (scope, env) =>
       scope === "project"
         ? join(env.cwd, ".codex", "config.toml")
-        : join(env.codexHome ?? join(env.home, ".codex"), "config.toml"),
+        : join(codexHome(env), "config.toml"),
     entry: (token) => ({
       url: MCP_ENDPOINT,
       http_headers: { Authorization: `Bearer ${token}` },
