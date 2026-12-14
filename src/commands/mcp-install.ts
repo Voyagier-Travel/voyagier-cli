@@ -473,19 +473,29 @@ export function renderTomlSection(entry: ServerEntry): string {
   return lines.join("\n") + "\n";
 }
 
-/** A TOML key as it may appear in a header: bare, double-quoted or single-quoted. */
-function headerKey(name: string): string {
-  return `(?:${name}|"${name}"|'${name}')`;
-}
+/** A standard-table header line: `[ ... ]` (not `[[ ... ]]`) plus an optional comment. */
+const TABLE_HEADER_LINE = /^\s*\[(?!\[)([^\]]*)\]\s*(?:#.*)?$/;
 
 /**
- * Lines that open our table or one of its sub-tables:
- * `[mcp_servers.voyagier]`, `["mcp_servers"."voyagier".env]`, with any
- * whitespace and quoting TOML permits and an optional trailing comment.
+ * Does this line open our table or one of its sub-tables? Instead of
+ * pattern-matching the spellings TOML allows (`[mcp_servers.voyagier]`,
+ * `[ "mcp_servers" . 'voyagier' . env ]`, `["voya\u0067ier"]`, …), the
+ * header is handed to the parser on its own and the decoded key path is
+ * inspected: it is ours when it leads through `mcp_servers` to a
+ * `voyagier` table.
  */
-const VOYAGIER_TABLE_HEADER = new RegExp(
-  `^\\s*\\[\\s*${headerKey("mcp_servers")}\\s*\\.\\s*${headerKey(SERVER_KEY)}\\s*(?:\\.[^\\]]*)?\\]\\s*(?:#.*)?$`,
-);
+function isVoyagierTableHeader(line: string): boolean {
+  const match = TABLE_HEADER_LINE.exec(line);
+  if (!match) return false;
+  let parsed: unknown;
+  try {
+    parsed = parseToml(`[${match[1]}]\n`);
+  } catch {
+    return false;
+  }
+  if (!isPlainObject(parsed) || !isPlainObject(parsed.mcp_servers)) return false;
+  return isPlainObject(parsed.mcp_servers[SERVER_KEY]);
+}
 
 /** A blank line or a standalone comment — carries no value, may belong to whatever follows. */
 const BLANK_OR_COMMENT = /^\s*(?:#.*)?$/;
@@ -601,7 +611,7 @@ export function mergeTomlServerEntry(
     trailing = [];
   };
   for (const line of lines) {
-    if (VOYAGIER_TABLE_HEADER.test(line)) {
+    if (isVoyagierTableHeader(line)) {
       inOurs = true;
       trailing = [];
       if (insertAt === -1) insertAt = kept.length;

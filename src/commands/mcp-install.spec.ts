@@ -1109,6 +1109,23 @@ describe("codex", () => {
     expect(body).not.toContain("# ours: goes");
   });
 
+  it("recognizes a header whose key is written with a TOML escape", () => {
+    const { body, replaced } = mod.mergeTomlServerEntry(
+      '[mcp_servers."voya\\u0067ier"]\nurl = "https://old"\n',
+      mod.buildServerEntry("codex", "T"),
+      "/p",
+    );
+    expect(replaced).toBe(true);
+    expect(body).toBe(mod.renderTomlSection(mod.buildServerEntry("codex", "T")));
+  });
+
+  it("does not treat an array-of-tables [[mcp_servers.voyagier]] as updatable", () => {
+    const aot = "[[mcp_servers.voyagier]]\nurl = \"https://old\"\n";
+    expect(() => mod.mergeTomlServerEntry(aot, mod.buildServerEntry("codex", "T"), "/p")).toThrow(
+      /cannot update/,
+    );
+  });
+
   it("does not mistake [mcp_servers.voyagier2] for our table", () => {
     const other = "[mcp_servers.voyagier2]\n" + 'url = "https://two"\n';
     const { body, replaced } = mod.mergeTomlServerEntry(other, mod.buildServerEntry("codex", "T"), "/p");
