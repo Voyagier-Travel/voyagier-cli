@@ -473,23 +473,27 @@ export function renderTomlSection(entry: ServerEntry): string {
   return lines.join("\n") + "\n";
 }
 
-/** A standard-table header line: `[ ... ]` (not `[[ ... ]]`) plus an optional comment. */
-const TABLE_HEADER_LINE = /^\s*\[(?!\[)([^\]]*)\]\s*(?:#.*)?$/;
+/**
+ * Could this line be a standard-table header (`[`, not `[[`)? Only the
+ * opening is checked here: a quoted key may contain `]`, so where the header
+ * ends is left to the parser.
+ */
+const STANDARD_TABLE_START = /^\s*\[(?!\[)/;
 
 /**
  * Does this line open our table or one of its sub-tables? Instead of
  * pattern-matching the spellings TOML allows (`[mcp_servers.voyagier]`,
  * `[ "mcp_servers" . 'voyagier' . env ]`, `["voya\u0067ier"]`, …), the
- * header is handed to the parser on its own and the decoded key path is
- * inspected: it is ours when it leads through `mcp_servers` to a
- * `voyagier` table.
+ * whole line (trailing comment included) is handed to the parser on its own
+ * and the decoded key path is inspected: it is ours when it leads through
+ * `mcp_servers` to a `voyagier` table. A line that does not parse on its own
+ * (an array element, a line inside a multi-line string) is not a header.
  */
 function isVoyagierTableHeader(line: string): boolean {
-  const match = TABLE_HEADER_LINE.exec(line);
-  if (!match) return false;
+  if (!STANDARD_TABLE_START.test(line)) return false;
   let parsed: unknown;
   try {
-    parsed = parseToml(`[${match[1]}]\n`);
+    parsed = parseToml(`${line}\n`);
   } catch {
     return false;
   }

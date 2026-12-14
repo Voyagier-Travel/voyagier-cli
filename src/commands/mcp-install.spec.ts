@@ -1137,6 +1137,54 @@ describe("codex", () => {
     expect(mod.mergeTomlServerEntry("# keep me\r\n", entry, "/p").body).toBe("# keep me\r\n\r\n" + crlfSection);
   });
 
+  it("replaces a sub-table whose quoted name contains ]", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const { body, replaced } = mod.mergeTomlServerEntry(
+      "[mcp_servers.voyagier]\n" +
+        'url = "https://old"\n' +
+        "\n" +
+        '[mcp_servers.voyagier.tools."search[docs]"]\n' +
+        'approval_mode = "approve"\n' +
+        "\n" +
+        "[mcp_servers.context7]\n" +
+        'command = "npx"\n',
+      entry,
+      "/p",
+    );
+    expect(replaced).toBe(true);
+    expect(body).toBe(mod.renderTomlSection(entry) + "\n" + "[mcp_servers.context7]\n" + 'command = "npx"\n');
+  });
+
+  it("replaces a quoted-] sub-table header that has a comment after it", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const { body } = mod.mergeTomlServerEntry(
+      "[mcp_servers.voyagier]\n" +
+        'url = "https://old"\n' +
+        "\n" +
+        "[ mcp_servers . voyagier . tools . 'a]b' ]   # note on the tool\n" +
+        'approval_mode = "approve"\n',
+      entry,
+      "/p",
+    );
+    expect(body).toBe(mod.renderTomlSection(entry));
+  });
+
+  it("still aborts on an array-of-tables under voyagier", () => {
+    const aot =
+      "[mcp_servers.voyagier]\n" + 'url = "https://old"\n' + "\n" + '[[mcp_servers.voyagier."x]y"]]\n' + "a = 1\n";
+    expect(() => mod.mergeTomlServerEntry(aot, mod.buildServerEntry("codex", "T"), "/p")).toThrow(
+      /could not be updated safely|cannot update/,
+    );
+  });
+
+  it("does not treat a [-led line inside a multi-line array as a header", () => {
+    const entry = mod.buildServerEntry("codex", "T");
+    const lists = 'pairs = [\n  ["mcp_servers", "voyagier"],\n  ["a", "b]c"],\n]\n';
+    const { body, replaced } = mod.mergeTomlServerEntry(lists, entry, "/p");
+    expect(replaced).toBe(false);
+    expect(body).toBe(lists + "\n" + mod.renderTomlSection(entry));
+  });
+
   it("recognizes a header whose key is written with a TOML escape", () => {
     const { body, replaced } = mod.mergeTomlServerEntry(
       '[mcp_servers."voya\\u0067ier"]\nurl = "https://old"\n',
