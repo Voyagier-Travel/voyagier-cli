@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.voyagier/cli",
   "title": "Voyagier",
-  "description": "Book real travel from your agent: flights, hotels and activities behind a price-gated checkout. Stdio proxy for the hosted Voyagier MCP server.",
+  "description": "Plan and book real flights, hotels and activities from your agent, with a price-checked checkout.",
   "websiteUrl": "https://www.voyagier.com/agents",
   "repository": {
     "url": "https://github.com/Voyagier-Travel/voyagier-cli",
@@ -28,8 +28,8 @@
       "environmentVariables": [
         {
           "name": "VOYAGIER_TOKEN",
-          "description": "Voyagier Personal Access Token (travel.voyagier.com → Settings → Personal Access Tokens). Access is by invitation — request at https://www.voyagier.com/agents.",
-          "isRequired": true,
+          "description": "Personal Access Token for the stdio proxy (travel.voyagier.com, Settings, Personal Access Tokens). Not needed if you ran voyagier login, or for the remote server, which signs in with OAuth. Tokens are issued on request at https://www.voyagier.com/agents.",
+          "isRequired": false,
           "isSecret": true
         },
         {
@@ -39,6 +39,12 @@
           "isSecret": false
         }
       ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.voyagier.com/api/mcp"
     }
   ]
 }
