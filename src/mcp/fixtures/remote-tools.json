@@ -639,6 +639,10 @@
           "description": "With client_id: the one roster traveller it is about.",
           "type": "string"
         },
+        "wallet_traveller_id": {
+          "description": "On its own: someone in the user’s own Travel Wallet (from list_wallet_travellers).",
+          "type": "string"
+        },
         "item_id": {
           "description": "Correct or confirm this saved note instead of adding one.",
           "type": "string"
@@ -675,44 +679,75 @@
         },
         "slot": {
           "description": "What it answers, as category.name, when one fits: flights.departure_airports, flights.airlines, flights.alliance, flights.cabin, flights.stops, flights.seat, stays.bed, stays.brands, or another name under flights, stays, dining, ground, touches, household or other.",
-          "type": "string",
-          "maxLength": 100
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "value": {
           "description": "The slot’s value, e.g. \"Aisle\" or [\"JFK\", \"EWR\"]. Only with slot.",
           "anyOf": [
             {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
             },
             {
-              "type": "number"
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
+              "type": "null"
             }
           ]
         },
         "strength": {
           "description": "Only as strong as they said it.",
-          "type": "string",
-          "enum": [
-            "Must",
-            "Prefer",
-            "NiceToHave",
-            "Avoid"
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "Must",
+                "Prefer",
+                "NiceToHave",
+                "Avoid"
+              ]
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "condition": {
           "description": "When it applies, e.g. \"on flights over 6 hours\".",
-          "type": "string",
-          "maxLength": 500
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 500
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "valid_until": {
-          "description": "YYYY-MM-DD after which it no longer applies.",
-          "type": "string"
+          "description": "YYYY-MM-DD after which it no longer applies. With item_id, null clears this or any other detail.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "confirm": {
           "description": "With item_id: the user said this note is right.",
