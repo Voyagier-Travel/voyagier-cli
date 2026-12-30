@@ -1,20 +1,31 @@
-import { jest, describe, it, expect, beforeEach, afterEach } from "@jest/globals";
-import { openBrowser, sanitizeExternalText, sanitizeExternalData } from "./utils.js";
+import { jest, describe, it, expect, beforeEach } from "@jest/globals";
 import { CliError, CliErrorCode } from "./errors.js";
 
-describe("openBrowser", () => {
+// Stubbed so running the tests never opens a real browser tab.
+const mockSpawn = jest.fn((..._args: unknown[]) => ({ unref: () => {} }));
+jest.unstable_mockModule("child_process", () => ({ spawn: mockSpawn }));
 
-  it("does not throw on any platform", () => {
-    // openBrowser swallows errors — just verify it doesn't throw
+const { openBrowser, sanitizeExternalText, sanitizeExternalData } = await import("./utils.js");
+
+describe("openBrowser", () => {
+  beforeEach(() => {
+    mockSpawn.mockClear();
+  });
+
+  it.each(["https://example.com", "http://example.com/path"])("launches the browser for %s", (url) => {
+    openBrowser(url);
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mockSpawn.mock.calls[0])).toContain(url);
+  });
+
+  it("does not throw when the launch fails", () => {
+    mockSpawn.mockImplementationOnce(() => {
+      throw new Error("no opener");
+    });
     expect(() => openBrowser("https://example.com")).not.toThrow();
   });
 
-  it("does not throw for an http:// URL (allowed web scheme)", () => {
-    expect(() => openBrowser("http://example.com/path")).not.toThrow();
-  });
-
   it("refuses a file:// URL before spawning (L4)", () => {
-    // The scheme guard runs before spawn, so nothing is ever launched.
     try {
       openBrowser("file:///etc/passwd");
       fail("Expected CliError to be thrown");
@@ -23,6 +34,7 @@ describe("openBrowser", () => {
       expect((err as CliError).code).toBe(CliErrorCode.VALIDATION);
       expect((err as CliError).message).toMatch(/non-web URL/);
     }
+    expect(mockSpawn).not.toHaveBeenCalled();
   });
 
   it("refuses a custom-scheme URL (L4)", () => {
